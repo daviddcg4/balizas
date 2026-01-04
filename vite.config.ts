@@ -9,6 +9,13 @@ export default defineConfig({
       '/api': {
         target: 'https://v16-worker.v16.workers.dev',
         changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api/, ''),
+        secure: false,
+      },
+      '/dgt-api': {
+        target: 'https://nap.dgt.es',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/dgt-api/, ''),
         secure: false,
       }
     }

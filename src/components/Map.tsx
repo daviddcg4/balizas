@@ -6,8 +6,10 @@ import L from 'leaflet';
 import 'leaflet-routing-machine';
 import type { Beacon } from '../services/api';
 import {
-    MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Save, Zap, Filter, Play, StopCircle, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield, CheckCircle2
+    MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Save, Zap, Filter, Play, StopCircle, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield, CheckCircle2,
+    Construction, Car, CloudRain, Info
 } from 'lucide-react';
+import { type DgtIncident } from '../services/dgtService';
 import { renderToString } from 'react-dom/server';
 
 // Fix for default marker icons in Leaflet + Vite
@@ -62,8 +64,47 @@ const destIcon = new L.DivIcon({
     iconAnchor: [16, 16],
 });
 
+const createIncidentIcon = (cause: string, severity: string) => {
+    const isHigh = severity.toLowerCase() === 'high' || severity.toLowerCase() === 'blocking';
+
+    let IconComponent = AlertTriangle;
+    let color = 'bg-orange-500';
+
+    const causeLower = cause.toLowerCase();
+    if (causeLower.includes('work') || causeLower.includes('maintenance')) {
+        IconComponent = Construction;
+        color = 'bg-amber-600';
+    } else if (causeLower.includes('accident') || causeLower.includes('collision')) {
+        IconComponent = Car;
+        color = 'bg-red-600';
+    } else if (causeLower.includes('weather') || causeLower.includes('rain') || causeLower.includes('snow')) {
+        IconComponent = CloudRain;
+        color = 'bg-blue-600';
+    } else if (causeLower.includes('info')) {
+        IconComponent = Info;
+        color = 'bg-blue-400';
+    }
+
+    const iconHtml = renderToString(
+        <div className="relative flex items-center justify-center">
+            {isHigh && <div className="absolute inset-0 bg-red-500 rounded-full animate-ping opacity-40 scale-[2]"></div>}
+            <div className={`relative ${color} p-2 rounded-xl border-2 border-white shadow-xl flex items-center justify-center transform hover:scale-110 transition-transform`}>
+                <IconComponent size={16} className="text-white" />
+            </div>
+        </div>
+    );
+
+    return new L.DivIcon({
+        className: 'custom-incident-icon',
+        html: iconHtml,
+        iconSize: [32, 32],
+        iconAnchor: [16, 16],
+    });
+};
+
 interface MapProps {
     beacons: Beacon[];
+    dgtIncidents: DgtIncident[];
     destination: [number, number] | null;
     theme: 'light' | 'dark';
     isLoggedIn: boolean;
@@ -74,7 +115,9 @@ interface RouteInfo {
     index: number;
     summary: { totalDistance: number; totalTime: number };
     beaconsCount: number;
+    incidentsCount: number;
     nearBeacons: Beacon[];
+    nearIncidents: DgtIncident[];
     coordinates: L.LatLng[];
     instructions: any[];
 }
@@ -127,7 +170,7 @@ const UserLocationMarker = ({ setStartPos, follow }: { setStartPos: (pos: L.LatL
     return position ? <Marker position={position} icon={userIcon}><Popup className="custom-popup">Tu ubicación</Popup></Marker> : null;
 };
 
-const RoutingControl = ({ start, end, avoids, beacons, onRoutesFound, selectedRouteIndex, onRouteSelected }: any) => {
+const RoutingControl = ({ start, end, avoids, beacons, dgtIncidents, onRoutesFound, selectedRouteIndex, onRouteSelected }: any) => {
     const map = useMap();
     const routingControlRef = useRef<any>(null);
 
@@ -165,11 +208,16 @@ const RoutingControl = ({ start, end, avoids, beacons, onRoutesFound, selectedRo
                 const nearBeacons = activeBeacons.filter((b: any) =>
                     route.coordinates.some((coord: any) => map.distance([coord.lat, coord.lng], [b.lat, b.lon]) < 800)
                 );
+                const nearIncidents = dgtIncidents.filter((inc: DgtIncident) =>
+                    route.coordinates.some((coord: any) => map.distance([coord.lat, coord.lng], [inc.lat, inc.lon]) < 800)
+                );
                 return {
                     index,
                     summary: route.summary,
                     beaconsCount: nearBeacons.length,
+                    incidentsCount: nearIncidents.length,
                     nearBeacons: nearBeacons,
+                    nearIncidents: nearIncidents,
                     coordinates: route.coordinates,
                     instructions: route.instructions
                 };
@@ -187,7 +235,7 @@ const RoutingControl = ({ start, end, avoids, beacons, onRoutesFound, selectedRo
 
         routingControlRef.current = control;
         return () => { if (routingControlRef.current) map.removeControl(routingControlRef.current); };
-    }, [map, start, end, avoids.length, beacons]);
+    }, [map, start, end, avoids.length, beacons, dgtIncidents]);
 
     useEffect(() => {
         if (routingControlRef.current) {
@@ -203,7 +251,8 @@ const RoutingControl = ({ start, end, avoids, beacons, onRoutesFound, selectedRo
     return null;
 };
 
-const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapProps) => {
+const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestLogin }: MapProps) => {
+    console.log("Map rendering with:", { beaconsCount: beacons.length, incidentsCount: dgtIncidents.length });
     const [startPos, setStartPos] = useState<L.LatLng | null>(null);
     const [endPos, setEndPos] = useState<L.LatLng | null>(null);
     const [avoidPoints, setAvoidPoints] = useState<L.LatLng[]>([]);
@@ -235,8 +284,15 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
 
     const handleAutoAvoid = () => {
         if (!endPos) return;
-        const risky = beacons.filter(b => b.active && L.latLng(b.lat, b.lon).distanceTo(endPos) < 15000).slice(0, 2);
-        setAvoidPoints(risky.map(b => L.latLng(b.lat, b.lon)));
+        const riskyBeacons = beacons.filter(b => b.active && L.latLng(b.lat, b.lon).distanceTo(endPos) < 15000).slice(0, 2);
+        const riskyIncidents = dgtIncidents.filter(inc => (inc.severity === 'high' || inc.severity === 'blocking') && L.latLng(inc.lat, inc.lon).distanceTo(endPos) < 15000).slice(0, 2);
+
+        const allRisky = [
+            ...riskyBeacons.map(b => L.latLng(b.lat, b.lon)),
+            ...riskyIncidents.map(inc => L.latLng(inc.lat, inc.lon))
+        ].slice(0, 3);
+
+        setAvoidPoints(allRisky);
     };
 
     const openExternalNav = (app: 'google' | 'apple' | 'waze') => {
@@ -274,10 +330,46 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
                     end={endPos}
                     avoids={avoidPoints}
                     beacons={beacons}
+                    dgtIncidents={dgtIncidents}
                     onRoutesFound={setAvailableRoutes}
                     selectedRouteIndex={selectedRouteIndex}
                     onRouteSelected={(idx: number) => setSelectedRouteIndex(idx)}
                 />
+
+                {dgtIncidents.map(incident => {
+                    const isAvoiding = avoidPoints.some(p => p.lat === incident.lat && p.lng === incident.lon);
+                    return (
+                        <Marker key={incident.id} position={[incident.lat, incident.lon]} icon={createIncidentIcon(incident.cause, incident.severity)}>
+                            <Popup className="custom-popup">
+                                <div className="p-3 min-w-[220px]" style={{ color: 'var(--text-primary)' }}>
+                                    <div className="flex justify-between mb-2">
+                                        <h3 className="font-black text-sm uppercase flex items-center gap-1">
+                                            <AlertTriangle size={14} className="text-orange-500" /> {incident.road}
+                                        </h3>
+                                        <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold uppercase border ${incident.severity === 'high' ? 'bg-red-500/20 text-red-500 border-red-500/30' : 'bg-orange-500/20 text-orange-400 border-orange-500/30'}`}>
+                                            {incident.severity}
+                                        </span>
+                                    </div>
+                                    <p className="text-[11px] mb-3 opacity-80 leading-relaxed font-bold">{incident.description}</p>
+                                    <div className="flex flex-col gap-1 mb-4 text-[10px] opacity-60">
+                                        <span>📍 {incident.municipality} ({incident.province})</span>
+                                        <span>🛣️ PK {incident.pk}</span>
+                                    </div>
+                                    <button onClick={() => {
+                                        const latlng = L.latLng(incident.lat, incident.lon);
+                                        setAvoidPoints(prev => {
+                                            const exists = prev.find(p => p.lat === latlng.lat && p.lng === latlng.lng);
+                                            if (exists) return prev.filter(p => p.lat !== latlng.lat || p.lng !== latlng.lng);
+                                            return [...prev, latlng];
+                                        });
+                                    }} className={`w-full py-2.5 rounded-xl font-black text-[10px] uppercase text-white shadow-lg ${isAvoiding ? 'bg-red-600' : 'bg-orange-600'}`}>
+                                        {isAvoiding ? 'Quitar Evitar' : 'Evitar Incidencia'}
+                                    </button>
+                                </div>
+                            </Popup>
+                        </Marker>
+                    );
+                })}
 
                 {beacons.map(beacon => {
                     const isAvoiding = avoidPoints.some(p => p.lat === beacon.lat && p.lng === beacon.lon);
@@ -362,9 +454,9 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
                                             <Compass size={20} className={route.beaconsCount > 0 ? 'text-red-500' : 'text-emerald-500'} />
                                             <div className="text-left"><p className="text-xs font-black" style={{ color: 'var(--text-primary)' }}>Ruta {i + 1} {selectedRouteIndex === i && <span className="text-blue-500 ml-2">ACTIVA</span>}</p><p className="text-[10px] opacity-60">{(route.summary.totalDistance / 1000).toFixed(1)} km · {Math.round(route.summary.totalTime / 60)} min</p></div>
                                         </div>
-                                        {route.beaconsCount > 0 ? (
+                                        {route.beaconsCount + route.incidentsCount > 0 ? (
                                             <div onClick={(e) => { e.stopPropagation(); setShowRisksForRoute(showRisksForRoute === i ? null : i); }} className="bg-red-500/15 px-3 py-1.5 rounded-xl border border-red-500/30 text-red-500 text-[9px] font-black uppercase flex items-center gap-1.5 hover:bg-red-500/25 transition-colors cursor-pointer">
-                                                <AlertTriangle size={12} /> {route.beaconsCount} RIESGOS
+                                                <AlertTriangle size={12} /> {route.beaconsCount + route.incidentsCount} RIESGOS
                                             </div>
                                         ) : (
                                             <div className="bg-emerald-500/15 px-3 py-1.5 rounded-xl border border-emerald-500/30 text-emerald-500 text-[9px] font-black uppercase flex items-center gap-1.5">
@@ -382,12 +474,36 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
                                                     <div key={beacon.id} className="flex items-center justify-between p-2.5 rounded-xl bg-white/5 border border-white/5">
                                                         <div className="flex items-center gap-3">
                                                             <div className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]"></div>
-                                                            <span className="text-[11px] font-black" style={{ color: 'var(--text-primary)' }}>{beacon.road} - PK {beacon.pk}</span>
+                                                            <span className="text-[11px] font-black text-white/90">{beacon.road} - PK {beacon.pk}</span>
                                                         </div>
                                                         <button
                                                             onClick={() => handleToggleAvoid(beacon)}
                                                             className={`p-1.5 rounded-lg transition-all ${isAvoiding ? 'text-blue-500 bg-blue-500/10' : 'text-gray-500 hover:text-white bg-white/5'}`}
                                                             title={isAvoiding ? "Actualmente evitando" : "Ignorar este riesgo"}
+                                                        >
+                                                            {isAvoiding ? <CheckCircle2 size={16} /> : <Zap size={16} />}
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                            {route.nearIncidents.map((incident) => {
+                                                const isAvoiding = avoidPoints.some(p => p.lat === incident.lat && p.lng === incident.lon);
+                                                return (
+                                                    <div key={incident.id} className="flex items-center justify-between p-2.5 rounded-xl bg-white/5 border border-white/5">
+                                                        <div className="flex items-center gap-3">
+                                                            <div className={`w-2 h-2 rounded-full ${incident.severity === 'high' ? 'bg-red-500 shadow-[0_0_8px_#ef4444]' : 'bg-orange-500'}`}></div>
+                                                            <span className="text-[11px] font-black text-white/90 truncate max-w-[150px]">{incident.road} - {incident.cause}</span>
+                                                        </div>
+                                                        <button
+                                                            onClick={() => {
+                                                                const latlng = L.latLng(incident.lat, incident.lon);
+                                                                setAvoidPoints(prev => {
+                                                                    const exists = prev.find(p => p.lat === latlng.lat && p.lng === latlng.lng);
+                                                                    if (exists) return prev.filter(p => p.lat !== latlng.lat || p.lng !== latlng.lng);
+                                                                    return [...prev, latlng];
+                                                                });
+                                                            }}
+                                                            className={`p-1.5 rounded-lg transition-all ${isAvoiding ? 'text-blue-500 bg-blue-500/10' : 'text-gray-500 hover:text-white bg-white/5'}`}
                                                         >
                                                             {isAvoiding ? <CheckCircle2 size={16} /> : <Zap size={16} />}
                                                         </button>
@@ -419,7 +535,7 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
                 .leaflet-routing-container { display: none !important; }
                 .leaflet-popup-tip { background: var(--bg-secondary) !important; }
                 .no-scrollbar::-webkit-scrollbar { display: none; }
-                .custom-beacon-icon { background: transparent !important; border: none !important; }
+                .custom-beacon-icon, .custom-incident-icon { background: transparent !important; border: none !important; }
             `}</style>
         </div>
     );

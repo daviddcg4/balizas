@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import { fetchBeacons } from './services/api';
 import type { Beacon } from './services/api';
+import { fetchDgtIncidents, type DgtIncident } from './services/dgtService';
 import Map from './components/Map';
 import Login from './components/Login';
 import { supabase } from './lib/supabase';
@@ -20,6 +21,7 @@ import {
 
 function App() {
   const [beacons, setBeacons] = useState<Beacon[]>([]);
+  const [dgtIncidents, setDgtIncidents] = useState<DgtIncident[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [destSearch, setDestSearch] = useState('');
@@ -33,11 +35,15 @@ function App() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const data = await fetchBeacons();
-      setBeacons(data);
+      const [beaconsData, dgtData] = await Promise.all([
+        fetchBeacons(),
+        fetchDgtIncidents()
+      ]);
+      setBeacons(beaconsData);
+      setDgtIncidents(dgtData);
       setLastUpdate(new Date());
     } catch (err) {
-      console.error('Error loading beacons:', err);
+      console.error('Error loading data:', err);
     } finally {
       setLoading(false);
     }
@@ -240,6 +246,7 @@ function App() {
 
         <Map
           beacons={filteredBeacons}
+          dgtIncidents={dgtIncidents}
           destination={destination}
           theme={theme}
           isLoggedIn={!!user}
