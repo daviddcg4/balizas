@@ -74,6 +74,30 @@ const TILE_LAYERS = {
     terrain: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
 };
 
+// HELPER: Calcula los puntos de desvío exactos para exportar
+const calculateWaypoints = (start: L.LatLng, end: L.LatLng, avoids: L.LatLng[]) => {
+    const waypoints = [start];
+    if (avoids.length > 0) {
+        const sortedAvoids = [...avoids]
+            .sort((a, b) => start.distanceTo(a) - start.distanceTo(b))
+            .slice(0, 2);
+
+        const latDiff = end.lat - start.lat;
+        const lngDiff = end.lng - start.lng;
+        const length = Math.sqrt(latDiff * latDiff + lngDiff * lngDiff);
+        const perpLat = -lngDiff / length;
+        const perpLng = latDiff / length;
+
+        sortedAvoids.forEach(avoid => {
+            if (start.distanceTo(avoid) > 5000 && end.distanceTo(avoid) > 5000) {
+                waypoints.push(L.latLng(avoid.lat + perpLat * 0.012, avoid.lng + perpLng * 0.012));
+            }
+        });
+    }
+    waypoints.push(end);
+    return waypoints;
+};
+
 const UserLocationMarker = ({ setStartPos, follow }: { setStartPos: (pos: L.LatLng) => void, follow: boolean }) => {
     const map = useMap();
     const [position, setPosition] = useState<L.LatLng | null>(null);
@@ -100,29 +124,7 @@ const RoutingControl = ({ start, end, avoids, beacons, onRoutesFound, selectedRo
         if (!map || !start || !end) return;
         if (routingControlRef.current) map.removeControl(routingControlRef.current);
 
-        const waypoints = [start];
-
-        // LOGICA DE OPTIMIZACIÓN: Solo evitamos riesgos que estén en el camino directo aproximado
-        // y usamos un offset mucho más pequeño (0.012 ~= 1.3km) para no forzar rutas absurdas.
-        if (avoids.length > 0) {
-            const sortedAvoids = [...avoids]
-                .sort((a, b) => start.distanceTo(a) - start.distanceTo(b))
-                .slice(0, 2); // Limitamos a 2 para evitar "nudos" en la ruta
-
-            const latDiff = end.lat - start.lat;
-            const lngDiff = end.lng - start.lng;
-            const length = Math.sqrt(latDiff * latDiff + lngDiff * lngDiff);
-            const perpLat = -lngDiff / length;
-            const perpLng = latDiff / length;
-
-            sortedAvoids.forEach(avoid => {
-                // Solo desviamos si está a una distancia mínima razonable de origen/destino
-                if (start.distanceTo(avoid) > 5000 && end.distanceTo(avoid) > 5000) {
-                    waypoints.push(L.latLng(avoid.lat + perpLat * 0.012, avoid.lng + perpLng * 0.012));
-                }
-            });
-        }
-        waypoints.push(end);
+        const waypoints = calculateWaypoints(start, end, avoids);
 
         const control = (L as any).Routing.control({
             waypoints,
@@ -142,7 +144,7 @@ const RoutingControl = ({ start, end, avoids, beacons, onRoutesFound, selectedRo
             fitSelectedRoutes: false,
             router: (L as any).Routing.osrmv1({
                 serviceUrl: 'https://router.project-osrm.org/route/v1',
-                useHints: false // Desactivar hints para evitar que se "pegue" a carreteras viejas
+                useHints: false
             })
         }).addTo(map);
 
@@ -164,14 +166,11 @@ const RoutingControl = ({ start, end, avoids, beacons, onRoutesFound, selectedRo
             onRoutesFound(routesData);
         });
 
-        // Sincronización robusta: Detectamos el cambio de ruta seleccionada en el mapa
         control.on('routeselected', (e: any) => {
             if (e.route) {
                 const routesArray = control._routes || [];
                 const idx = routesArray.findIndex((r: any) => r === e.route);
-                if (idx !== -1) {
-                    onRouteSelected(idx);
-                }
+                if (idx !== -1) onRouteSelected(idx);
             }
         });
 
@@ -230,14 +229,26 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
     };
 
     const openExternalNav = (app: 'google' | 'apple' | 'waze') => {
-        if (!endPos) return;
-        const { lat, lng: lon } = endPos;
-        const urls = {
-            google: `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}&travelmode=driving`,
-            apple: `http://maps.apple.com/?daddr=${lat},${lon}&dirflg=d`,
-            waze: `https://www.waze.com/ul?ll=${lat},${lon}&navigate=yes`
-        };
-        window.open(urls[app], '_blank');
+        if (!endPos || !startPos) return;
+
+        // Calculamos los puntos de paso (waypoints) para que el navegador externo los use
+        const wps = calculateWaypoints(startPos, endPos, avoidPoints);
+        const destination = wps[wps.length - 1];
+        const intermediates = wps.slice(1, -1);
+
+        let url = '';
+        if (app === 'google') {
+            const wpString = intermediates.map(p => `${p.lat},${p.lng}`).join('|');
+            url = `https://www.google.com/maps/dir/?api=1&origin=${startPos.lat},${startPos.lng}&destination=${destination.lat},${destination.lng}&waypoints=${wpString}&travelmode=driving`;
+        } else if (app === 'apple') {
+            // Apple Maps solo soporta origen y destino simple por URL básica, pero Google es preferible para optimización
+            url = `http://maps.apple.com/?saddr=${startPos.lat},${startPos.lng}&daddr=${destination.lat},${destination.lng}&dirflg=d`;
+        } else if (app === 'waze') {
+            // Waze a menudo recalcula, pero enviamos el destino exacto
+            url = `https://www.waze.com/ul?ll=${destination.lat},${destination.lng}&navigate=yes`;
+        }
+
+        window.open(url, '_blank');
         setShowNavSelector(false);
     };
 
@@ -258,9 +269,7 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
                     beacons={beacons}
                     onRoutesFound={setAvailableRoutes}
                     selectedRouteIndex={selectedRouteIndex}
-                    onRouteSelected={(idx: number) => {
-                        setSelectedRouteIndex(idx);
-                    }}
+                    onRouteSelected={(idx: number) => setSelectedRouteIndex(idx)}
                 />
 
                 {beacons.map(beacon => {
