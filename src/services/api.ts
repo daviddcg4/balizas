@@ -1,12 +1,17 @@
 export interface Beacon {
     id: string;
+    imei: string;
     lat: number;
     lon: number;
     road: string;
     pk: string;
     city: string;
+    province: string;
+    region: string;
+    direction: string;
+    orientation: string;
     active: boolean;
-    timestamp: string;
+    lastSeen: string;
 }
 
 export const fetchBeacons = async (): Promise<Beacon[]> => {
@@ -14,6 +19,11 @@ export const fetchBeacons = async (): Promise<Beacon[]> => {
         const response = await fetch('/api/v16', {
             cache: 'no-cache'
         });
+
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
         const encodedData = await response.text();
 
         // 1. Base64 Decode
@@ -35,17 +45,25 @@ export const fetchBeacons = async (): Promise<Beacon[]> => {
         const jsonStr = new TextDecoder().decode(decodedBytes);
         const data = JSON.parse(jsonStr);
 
-        // Map to our interface (adjusting keys if they differ in the API)
-        // Based on research, the API returns { updatedAt: string, balizas: any[] }
+        if (!data || !data.balizas) {
+            console.error('Invalid API response structure:', data);
+            return [];
+        }
+
         return data.balizas.map((b: any) => ({
-            id: b.id || `${b.lat}-${b.lon}`,
+            id: b.id || b.imei || `${b.lat}-${b.lon}`,
+            imei: b.imei || b.id || 'N/A',
             lat: parseFloat(b.lat),
             lon: parseFloat(b.lon),
-            road: b.road || 'N/A',
-            pk: b.pk || '',
-            city: b.city || '',
-            active: b.active === true || b.active === 'true',
-            timestamp: b.timestamp || b.date || ''
+            road: b.carretera || b.road || 'N/A',
+            pk: b.pk ? b.pk.toString() : '',
+            city: b.municipio || b.city || '',
+            province: b.provincia || b.province || '',
+            region: b.comunidad || b.region || '',
+            direction: b.sentido || b.direction || '',
+            orientation: b.orientacion || '',
+            active: b.status === 'active' || b.active === true || b.active === 'true' || b.active === 1,
+            lastSeen: b.lastSeen || b.timestamp || b.date || new Date().toISOString()
         }));
     } catch (error) {
         console.error('Error fetching beacons:', error);
