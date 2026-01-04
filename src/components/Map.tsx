@@ -66,6 +66,14 @@ const destIcon = new L.DivIcon({
 
 const createIncidentIcon = (cause: string, severity: string) => {
     const isHigh = severity.toLowerCase() === 'high' || severity.toLowerCase() === 'blocking';
+    const isStoppedVehicle = cause.toLowerCase().includes('detenido') ||
+        cause.toLowerCase().includes('avería') ||
+        cause.toLowerCase().includes('breakdown') ||
+        cause.toLowerCase().includes('vehicle');
+
+    if (isStoppedVehicle) {
+        return createBeaconIcon(true);
+    }
 
     let IconComponent = AlertTriangle;
     let color = 'bg-orange-500';
@@ -261,8 +269,23 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
     const [showNavSelector, setShowNavSelector] = useState(false);
     const [mapType, setMapType] = useState<keyof typeof TILE_LAYERS>('dark');
     const [showMapSelector, setShowMapSelector] = useState(false);
+    const [showFilters, setShowFilters] = useState(false);
+    const [activeFilters, setActiveFilters] = useState<string[]>(['accident', 'work', 'weather', 'general']);
     const [isNavigating, setIsNavigating] = useState(false);
     const [showRisksForRoute, setShowRisksForRoute] = useState<number | null>(null);
+
+    const getIncidentCategory = (cause: string): string => {
+        const c = cause.toLowerCase();
+        if (c.includes('detenido') || c.includes('avería') || c.includes('breakdown') || c.includes('vehicle')) return 'detenido';
+        if (c.includes('accident') || c.includes('collision')) return 'accident';
+        if (c.includes('work') || c.includes('maintenance')) return 'work';
+        if (c.includes('weather') || c.includes('rain') || c.includes('snow')) return 'weather';
+        return 'general';
+    };
+
+    const filteredIncidents = dgtIncidents.filter(inc =>
+        activeFilters.includes(getIncidentCategory(inc.cause))
+    );
 
     useEffect(() => { setMapType(theme === 'dark' ? 'dark' : 'light'); }, [theme]);
     useEffect(() => {
@@ -285,7 +308,7 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
     const handleAutoAvoid = () => {
         if (!endPos) return;
         const riskyBeacons = beacons.filter(b => b.active && L.latLng(b.lat, b.lon).distanceTo(endPos) < 15000).slice(0, 2);
-        const riskyIncidents = dgtIncidents.filter(inc => (inc.severity === 'high' || inc.severity === 'blocking') && L.latLng(inc.lat, inc.lon).distanceTo(endPos) < 15000).slice(0, 2);
+        const riskyIncidents = filteredIncidents.filter(inc => (inc.severity === 'high' || inc.severity === 'blocking') && L.latLng(inc.lat, inc.lon).distanceTo(endPos) < 15000).slice(0, 2);
 
         const allRisky = [
             ...riskyBeacons.map(b => L.latLng(b.lat, b.lon)),
@@ -330,27 +353,29 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
                     end={endPos}
                     avoids={avoidPoints}
                     beacons={beacons}
-                    dgtIncidents={dgtIncidents}
+                    dgtIncidents={filteredIncidents}
                     onRoutesFound={setAvailableRoutes}
                     selectedRouteIndex={selectedRouteIndex}
                     onRouteSelected={(idx: number) => setSelectedRouteIndex(idx)}
                 />
 
-                {dgtIncidents.map(incident => {
+                {filteredIncidents.map(incident => {
                     const isAvoiding = avoidPoints.some(p => p.lat === incident.lat && p.lng === incident.lon);
+                    const isStoppedVehicle = getIncidentCategory(incident.cause) === 'detenido';
+
                     return (
                         <Marker key={incident.id} position={[incident.lat, incident.lon]} icon={createIncidentIcon(incident.cause, incident.severity)}>
                             <Popup className="custom-popup">
                                 <div className="p-3 min-w-[220px]" style={{ color: 'var(--text-primary)' }}>
                                     <div className="flex justify-between mb-2">
                                         <h3 className="font-black text-sm uppercase flex items-center gap-1">
-                                            <AlertTriangle size={14} className="text-orange-500" /> {incident.road}
+                                            {isStoppedVehicle ? <Shield size={14} className="text-red-500" /> : <AlertTriangle size={14} className="text-orange-500" />} {incident.road}
                                         </h3>
-                                        <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold uppercase border ${incident.severity === 'high' ? 'bg-red-500/20 text-red-500 border-red-500/30' : 'bg-orange-500/20 text-orange-400 border-orange-500/30'}`}>
-                                            {incident.severity}
+                                        <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold uppercase border ${incident.severity === 'high' || isStoppedVehicle ? 'bg-red-500/20 text-red-500 border-red-500/30' : 'bg-orange-500/20 text-orange-400 border-orange-500/30'}`}>
+                                            {isStoppedVehicle ? 'BALIZA V16' : incident.severity}
                                         </span>
                                     </div>
-                                    <p className="text-[11px] mb-3 opacity-80 leading-relaxed font-bold">{incident.description}</p>
+                                    <p className="text-[11px] mb-3 opacity-80 leading-relaxed font-bold">{isStoppedVehicle ? `VEHÍCULO DETENIDO: ${incident.description}` : incident.description}</p>
                                     <div className="flex flex-col gap-1 mb-4 text-[10px] opacity-60">
                                         <span>📍 {incident.municipality} ({incident.province})</span>
                                         <span>🛣️ PK {incident.pk}</span>
@@ -521,12 +546,38 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
 
             {!isNavigating && (
                 <div className="absolute bottom-6 right-6 z-[2000] flex flex-col items-end gap-3">
+                    {showFilters && (
+                        <div className="glass p-3 rounded-[28px] flex flex-col gap-2 border border-white/10 animate-in slide-in-from-right-4 duration-300 min-w-[200px]">
+                            <p className="text-[10px] font-black uppercase tracking-widest text-blue-500 px-2 mb-1">Filtrar Incidencias</p>
+                            {[
+                                { id: 'detenido', label: 'Balizas (Detenidos)', icon: Smartphone, color: 'text-red-500' },
+                                { id: 'accident', label: 'Accidentes', icon: Car, color: 'text-red-500' },
+                                { id: 'work', label: 'Obras', icon: Construction, color: 'text-amber-500' },
+                                { id: 'weather', label: 'Clima', icon: CloudRain, color: 'text-blue-500' },
+                                { id: 'general', label: 'Otros', icon: AlertTriangle, color: 'text-orange-500' }
+                            ].map(filter => (
+                                <button
+                                    key={filter.id}
+                                    onClick={() => setActiveFilters(prev => prev.includes(filter.id) ? prev.filter(f => f !== filter.id) : [...prev, filter.id])}
+                                    className={`flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${activeFilters.includes(filter.id) ? 'bg-white/10 border border-white/10' : 'opacity-40 hover:opacity-100'}`}
+                                >
+                                    <div className="flex items-center gap-3">
+                                        <filter.icon size={16} className={filter.color} />
+                                        <span className="text-[11px] font-black uppercase tracking-tight">{filter.label}</span>
+                                    </div>
+                                    <div className={`w-1.5 h-1.5 rounded-full ${activeFilters.includes(filter.id) ? 'bg-blue-500 shadow-[0_0_8px_#3b82f6]' : 'bg-gray-600'}`}></div>
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    <button onClick={() => { setShowFilters(!showFilters); setShowMapSelector(false); }} className="glass p-4 rounded-3xl border border-white/10 shadow-2xl hover:scale-105 transition-all"><Filter size={22} className={showFilters ? 'text-blue-500' : 'text-gray-400'} /></button>
+
                     {showMapSelector && (
                         <div className="glass p-2 rounded-2xl flex flex-col gap-1 border border-white/10 animate-in slide-in-from-right-4 duration-300">
                             {Object.keys(TILE_LAYERS).map(type => <button key={type} onClick={() => { setMapType(type as any); setShowMapSelector(false); }} className={`px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest ${mapType === type ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-white/10'}`}>{type}</button>)}
                         </div>
                     )}
-                    <button onClick={() => setShowMapSelector(!showMapSelector)} className="glass p-4 rounded-3xl border border-white/10 shadow-2xl hover:scale-105 transition-all"><Layers size={22} className={showMapSelector ? 'text-blue-500' : 'text-gray-400'} /></button>
+                    <button onClick={() => { setShowMapSelector(!showMapSelector); setShowFilters(false); }} className="glass p-4 rounded-3xl border border-white/10 shadow-2xl hover:scale-105 transition-all"><Layers size={22} className={showMapSelector ? 'text-blue-500' : 'text-gray-400'} /></button>
                 </div>
             )}
 
