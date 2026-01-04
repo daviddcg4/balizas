@@ -1,13 +1,13 @@
-import { useEffect, useState, useRef } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
+import { useEffect, useState, useRef, useMemo } from 'react';
+import { MapContainer, TileLayer, Marker, Popup, useMap, Circle } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-routing-machine/dist/leaflet-routing-machine.css';
 import L from 'leaflet';
 import 'leaflet-routing-machine';
 import type { Beacon } from '../services/api';
 import {
-    MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Save, Zap, Filter, Play, StopCircle, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield, CheckCircle2,
-    Construction, Car, CloudRain, Info
+    MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Save, Zap, Filter, Play, StopCircle, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield,
+    Construction, Car, Info
 } from 'lucide-react';
 import { type DgtIncident } from '../services/dgtService';
 import { renderToString } from 'react-dom/server';
@@ -24,15 +24,14 @@ L.Icon.Default.mergeOptions({
     shadowUrl: markerShadow,
 });
 
-// NUEVOS ICONOS PREMIUM PARA BALIZAS
 const createBeaconIcon = (isActive: boolean) => {
     const iconHtml = renderToString(
         isActive
             ? <div className="relative flex items-center justify-center">
-                <div className="absolute inset-0 bg-red-500 rounded-full animate-ping opacity-40 scale-[2.5]"></div>
-                <div className="absolute inset-0 bg-red-600 rounded-full blur-md opacity-40"></div>
-                <div className="relative bg-red-600 p-2.5 rounded-full border-2 border-white shadow-[0_0_20px_rgba(220,38,38,0.8)] flex items-center justify-center transform hover:scale-110 transition-transform">
-                    <AlertTriangle size={18} className="text-white fill-white/20" />
+                <div className="absolute inset-0 bg-red-500 rounded-full animate-ping opacity-20 scale-[1.8]"></div>
+                <div className="absolute inset-0 bg-red-600/30 rounded-full blur-md opacity-30"></div>
+                <div className="relative bg-red-600 p-2.5 rounded-full border-2 border-white/80 shadow-[0_0_15px_rgba(220,38,38,0.5)] flex items-center justify-center transform hover:scale-110 transition-transform">
+                    <AlertTriangle size={18} className="text-white fill-white/10" />
                 </div>
             </div>
             : <div className="relative flex items-center justify-center">
@@ -85,9 +84,6 @@ const createIncidentIcon = (cause: string, severity: string) => {
     } else if (causeLower.includes('accident') || causeLower.includes('collision')) {
         IconComponent = Car;
         color = 'bg-red-600';
-    } else if (causeLower.includes('weather') || causeLower.includes('rain') || causeLower.includes('snow')) {
-        IconComponent = CloudRain;
-        color = 'bg-blue-600';
     } else if (causeLower.includes('info')) {
         IconComponent = Info;
         color = 'bg-blue-400';
@@ -95,8 +91,8 @@ const createIncidentIcon = (cause: string, severity: string) => {
 
     const iconHtml = renderToString(
         <div className="relative flex items-center justify-center">
-            {isHigh && <div className="absolute inset-0 bg-red-500 rounded-full animate-ping opacity-40 scale-[2]"></div>}
-            <div className={`relative ${color} p-2 rounded-xl border-2 border-white shadow-xl flex items-center justify-center transform hover:scale-110 transition-transform`}>
+            {isHigh && <div className="absolute inset-0 bg-red-500 rounded-full animate-ping opacity-20 scale-[1.6]"></div>}
+            <div className={`relative ${color} p-2 rounded-xl border-2 border-white/80 shadow-lg flex items-center justify-center transform hover:scale-110 transition-transform`}>
                 <IconComponent size={16} className="text-white" />
             </div>
         </div>
@@ -128,6 +124,7 @@ interface RouteInfo {
     nearIncidents: DgtIncident[];
     coordinates: L.LatLng[];
     instructions: any[];
+    safetyScore: number;
 }
 
 const TILE_LAYERS = {
@@ -140,19 +137,37 @@ const TILE_LAYERS = {
 const calculateWaypoints = (start: L.LatLng, end: L.LatLng, avoids: L.LatLng[]) => {
     const waypoints = [start];
     if (avoids.length > 0) {
-        const sortedAvoids = [...avoids]
-            .sort((a, b) => start.distanceTo(a) - start.distanceTo(b))
-            .slice(0, 2);
+        const clusters: L.LatLng[][] = [];
+        const sortedAvoids = [...avoids].sort((a, b) => start.distanceTo(a) - start.distanceTo(b));
 
-        const latDiff = end.lat - start.lat;
-        const lngDiff = end.lng - start.lng;
-        const length = Math.sqrt(latDiff * latDiff + lngDiff * lngDiff);
-        const perpLat = -lngDiff / length;
-        const perpLng = latDiff / length;
+        sortedAvoids.forEach(point => {
+            let found = false;
+            for (const cluster of clusters) {
+                if (cluster.some(p => p.distanceTo(point) < 3000)) {
+                    cluster.push(point);
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) clusters.push([point]);
+        });
 
-        sortedAvoids.forEach(avoid => {
-            if (start.distanceTo(avoid) > 5000 && end.distanceTo(avoid) > 5000) {
-                waypoints.push(L.latLng(avoid.lat + perpLat * 0.012, avoid.lng + perpLng * 0.012));
+        clusters.forEach(cluster => {
+            const lat = cluster.reduce((sum, p) => sum + p.lat, 0) / cluster.length;
+            const lng = cluster.reduce((sum, p) => sum + p.lng, 0) / cluster.length;
+            const centroid = L.latLng(lat, lng);
+
+            const distToStart = start.distanceTo(centroid);
+            const distToEnd = end.distanceTo(centroid);
+
+            if (distToStart > 3000 && distToEnd > 3000) {
+                const angle = Math.atan2(end.lat - start.lat, end.lng - start.lng);
+                const offsetDistance = 0.015 + (cluster.length * 0.005);
+
+                waypoints.push(L.latLng(
+                    centroid.lat + Math.cos(angle + Math.PI / 2) * offsetDistance,
+                    centroid.lng + Math.sin(angle + Math.PI / 2) * offsetDistance
+                ));
             }
         });
     }
@@ -219,6 +234,12 @@ const RoutingControl = ({ start, end, avoids, beacons, dgtIncidents, onRoutesFou
                 const nearIncidents = dgtIncidents.filter((inc: DgtIncident) =>
                     route.coordinates.some((coord: any) => map.distance([coord.lat, coord.lng], [inc.lat, inc.lon]) < 800)
                 );
+
+                const riskWeight = (nearBeacons.length * 50) +
+                    nearIncidents.reduce((sum: number, inc: DgtIncident) => sum + (inc.severity === 'high' ? 50 : 20), 0);
+
+                const safetyScore = (route.summary.totalDistance / 1000) + (riskWeight);
+
                 return {
                     index,
                     summary: route.summary,
@@ -227,9 +248,12 @@ const RoutingControl = ({ start, end, avoids, beacons, dgtIncidents, onRoutesFou
                     nearBeacons: nearBeacons,
                     nearIncidents: nearIncidents,
                     coordinates: route.coordinates,
-                    instructions: route.instructions
+                    instructions: route.instructions,
+                    safetyScore
                 };
             });
+
+            // Sort by index but we will identify the best one in the UI
             onRoutesFound(routesData);
         });
 
@@ -259,6 +283,14 @@ const RoutingControl = ({ start, end, avoids, beacons, dgtIncidents, onRoutesFou
     return null;
 };
 
+const MapEvents = ({ setMap }: { setMap: (map: L.Map) => void }) => {
+    const map = useMap();
+    useEffect(() => {
+        setMap(map);
+    }, [map, setMap]);
+    return null;
+};
+
 const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestLogin }: MapProps) => {
     console.log("Map rendering with:", { beaconsCount: beacons.length, incidentsCount: dgtIncidents.length });
     const [startPos, setStartPos] = useState<L.LatLng | null>(null);
@@ -270,22 +302,30 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
     const [mapType, setMapType] = useState<keyof typeof TILE_LAYERS>('dark');
     const [showMapSelector, setShowMapSelector] = useState(false);
     const [showFilters, setShowFilters] = useState(false);
-    const [activeFilters, setActiveFilters] = useState<string[]>(['accident', 'work', 'weather', 'general']);
+    const [activeFilters, setActiveFilters] = useState<string[]>(['accident', 'work', 'general']);
     const [isNavigating, setIsNavigating] = useState(false);
     const [showRisksForRoute, setShowRisksForRoute] = useState<number | null>(null);
+    const mapRef = useRef<L.Map | null>(null);
+
+    const focusOnPoint = (lat: number, lon: number) => {
+        if (mapRef.current) {
+            mapRef.current.flyTo([lat, lon], 14, { animate: true, duration: 1.5 });
+        }
+    };
 
     const getIncidentCategory = (cause: string): string => {
         const c = cause.toLowerCase();
         if (c.includes('detenido') || c.includes('avería') || c.includes('breakdown') || c.includes('vehicle')) return 'detenido';
         if (c.includes('accident') || c.includes('collision')) return 'accident';
         if (c.includes('work') || c.includes('maintenance')) return 'work';
-        if (c.includes('weather') || c.includes('rain') || c.includes('snow')) return 'weather';
         return 'general';
     };
 
-    const filteredIncidents = dgtIncidents.filter(inc =>
-        activeFilters.includes(getIncidentCategory(inc.cause))
-    );
+    const filteredIncidents = useMemo(() => {
+        return dgtIncidents.filter(inc =>
+            activeFilters.includes(getIncidentCategory(inc.cause))
+        );
+    }, [dgtIncidents, activeFilters]);
 
     useEffect(() => { setMapType(theme === 'dark' ? 'dark' : 'light'); }, [theme]);
     useEffect(() => {
@@ -306,16 +346,19 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
     };
 
     const handleAutoAvoid = () => {
-        if (!endPos) return;
-        const riskyBeacons = beacons.filter(b => b.active && L.latLng(b.lat, b.lon).distanceTo(endPos) < 15000).slice(0, 2);
-        const riskyIncidents = filteredIncidents.filter(inc => (inc.severity === 'high' || inc.severity === 'blocking') && L.latLng(inc.lat, inc.lon).distanceTo(endPos) < 15000).slice(0, 2);
+        if (!currentRoute) return;
 
-        const allRisky = [
-            ...riskyBeacons.map(b => L.latLng(b.lat, b.lon)),
-            ...riskyIncidents.map(inc => L.latLng(inc.lat, inc.lon))
-        ].slice(0, 3);
+        const highPriorityRisks = [
+            ...currentRoute.nearBeacons,
+            ...currentRoute.nearIncidents.filter(inc => inc.severity === 'high' || inc.severity === 'blocking' || getIncidentCategory(inc.cause) === 'detenido')
+        ].slice(0, 4);
 
-        setAvoidPoints(allRisky);
+        if (highPriorityRisks.length > 0) {
+            setAvoidPoints(highPriorityRisks.map(r => L.latLng(r.lat, r.lon)));
+        } else if (endPos) {
+            const riskyBeacons = beacons.filter(b => b.active && L.latLng(b.lat, b.lon).distanceTo(endPos) < 10000).slice(0, 2);
+            setAvoidPoints(riskyBeacons.map(b => L.latLng(b.lat, b.lon)));
+        }
     };
 
     const openExternalNav = (app: 'google' | 'apple' | 'waze') => {
@@ -344,9 +387,25 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
     return (
         <div className="w-full h-full relative text-black dark:text-white">
             <MapContainer center={[40.41, -3.70]} zoom={6} className="w-full h-full" zoomControl={false}>
+                <MapEvents setMap={(map) => { mapRef.current = map; }} />
                 <TileLayer url={TILE_LAYERS[mapType]} attribution="&copy; OpenStreetMap" />
                 <UserLocationMarker setStartPos={setStartPos} follow={isNavigating} />
                 {endPos && <Marker position={endPos} icon={destIcon}><Popup className="custom-popup">Destino</Popup></Marker>}
+
+                {avoidPoints.map((pos, idx) => (
+                    <Circle
+                        key={`avoid-${idx}`}
+                        center={pos}
+                        radius={800}
+                        pathOptions={{
+                            color: '#3b82f6',
+                            fillColor: '#3b82f6',
+                            fillOpacity: 0.05,
+                            weight: 1,
+                            dashArray: '4, 4'
+                        }}
+                    />
+                ))}
 
                 <RoutingControl
                     start={startPos}
@@ -359,7 +418,7 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
                     onRouteSelected={(idx: number) => setSelectedRouteIndex(idx)}
                 />
 
-                {filteredIncidents.map(incident => {
+                {filteredIncidents.map((incident: DgtIncident) => {
                     const isAvoiding = avoidPoints.some(p => p.lat === incident.lat && p.lng === incident.lon);
                     const isStoppedVehicle = getIncidentCategory(incident.cause) === 'detenido';
 
@@ -377,8 +436,8 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
                                     </div>
                                     <p className="text-[11px] mb-3 opacity-80 leading-relaxed font-bold">{isStoppedVehicle ? `VEHÍCULO DETENIDO: ${incident.description}` : incident.description}</p>
                                     <div className="flex flex-col gap-1 mb-4 text-[10px] opacity-60">
-                                        <span>📍 {incident.municipality} ({incident.province})</span>
-                                        <span>🛣️ PK {incident.pk}</span>
+                                        <span>Loc/Prov: {incident.municipality} ({incident.province})</span>
+                                        <span>Vía: PK {incident.pk}</span>
                                     </div>
                                     <button onClick={() => {
                                         const latlng = L.latLng(incident.lat, incident.lon);
@@ -472,73 +531,86 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
                         )}
 
                         <div className="flex flex-col gap-2 max-h-56 overflow-y-auto no-scrollbar">
-                            {availableRoutes.map((route, i) => (
-                                <div key={i} className="flex flex-col gap-2">
-                                    <button onClick={() => setSelectedRouteIndex(i)} className={`p-4 rounded-2xl border-2 transition-all flex items-center justify-between ${selectedRouteIndex === i ? (route.beaconsCount > 0 ? 'bg-red-500/10 border-red-500/50 scale-[1.01]' : 'bg-emerald-500/10 border-emerald-500/50 scale-[1.01]') : 'bg-white/5 border-white/5 opacity-60'}`}>
-                                        <div className="flex items-center gap-4">
-                                            <Compass size={20} className={route.beaconsCount > 0 ? 'text-red-500' : 'text-emerald-500'} />
-                                            <div className="text-left"><p className="text-xs font-black" style={{ color: 'var(--text-primary)' }}>Ruta {i + 1} {selectedRouteIndex === i && <span className="text-blue-500 ml-2">ACTIVA</span>}</p><p className="text-[10px] opacity-60">{(route.summary.totalDistance / 1000).toFixed(1)} km · {Math.round(route.summary.totalTime / 60)} min</p></div>
-                                        </div>
-                                        {route.beaconsCount + route.incidentsCount > 0 ? (
-                                            <div onClick={(e) => { e.stopPropagation(); setShowRisksForRoute(showRisksForRoute === i ? null : i); }} className="bg-red-500/15 px-3 py-1.5 rounded-xl border border-red-500/30 text-red-500 text-[9px] font-black uppercase flex items-center gap-1.5 hover:bg-red-500/25 transition-colors cursor-pointer">
-                                                <AlertTriangle size={12} /> {route.beaconsCount + route.incidentsCount} RIESGOS
+                            {availableRoutes.sort((a, b) => a.safetyScore - b.safetyScore).map((route, i) => {
+                                const isBest = i === 0;
+                                const hasRisks = route.beaconsCount + route.incidentsCount > 0;
+
+                                return (
+                                    <div key={route.index} className="flex flex-col gap-2">
+                                        <button
+                                            onClick={() => setSelectedRouteIndex(route.index)}
+                                            className={`p-4 rounded-2xl border-2 transition-all flex items-center justify-between ${selectedRouteIndex === route.index ? (hasRisks ? 'bg-red-500/10 border-red-500/30' : 'bg-emerald-500/10 border-emerald-500/30') : 'bg-white/5 border-white/5 opacity-60'}`}
+                                        >
+                                            <div className="flex items-center gap-4">
+                                                <Compass size={20} className={hasRisks ? 'text-red-500' : 'text-emerald-500'} />
+                                                <div className="text-left">
+                                                    <div className="flex items-center gap-2">
+                                                        <p className="text-xs font-black" style={{ color: 'var(--text-primary)' }}>
+                                                            Alternativa {route.index + 1}
+                                                        </p>
+                                                        {isBest && !hasRisks && <span className="text-[8px] bg-emerald-500 text-white px-1.5 py-0.5 rounded-md font-black italic">ÓPTIMA</span>}
+                                                    </div>
+                                                    <p className="text-[10px] opacity-60">{(route.summary.totalDistance / 1000).toFixed(1)} km · {Math.round(route.summary.totalTime / 60)} min</p>
+                                                </div>
                                             </div>
-                                        ) : (
-                                            <div className="bg-emerald-500/15 px-3 py-1.5 rounded-xl border border-emerald-500/30 text-emerald-500 text-[9px] font-black uppercase flex items-center gap-1.5">
-                                                <Shield size={12} /> SEGURA
+                                            {hasRisks ? (
+                                                <div onClick={(e) => { e.stopPropagation(); setShowRisksForRoute(showRisksForRoute === route.index ? null : route.index); }} className="bg-red-500/15 px-3 py-1.5 rounded-xl border border-red-500/30 text-red-500 text-[9px] font-black uppercase flex items-center gap-1.5 hover:bg-red-500/25 transition-colors cursor-pointer">
+                                                    <AlertTriangle size={12} /> {route.beaconsCount + route.incidentsCount} Riesgos
+                                                </div>
+                                            ) : (
+                                                <div className="bg-emerald-500/15 px-3 py-1.5 rounded-xl border border-emerald-500/30 text-emerald-500 text-[9px] font-black uppercase flex items-center gap-1.5">
+                                                    <Shield size={12} /> Segura
+                                                </div>
+                                            )}
+                                        </button>
+
+                                        {showRisksForRoute === route.index && (route.nearBeacons.length > 0 || route.nearIncidents.length > 0) && (
+                                            <div className="bg-white/5 rounded-2xl p-4 border border-white/5 animate-in slide-in-from-top-2 duration-300 ml-4 space-y-3">
+                                                <p className="text-[9px] font-black uppercase text-gray-500 px-1 mb-2 tracking-widest">Incidentes detectados en trayectoria</p>
+
+                                                {[...route.nearBeacons, ...route.nearIncidents].map((item: any) => {
+                                                    const isBeacon = 'imei' in item;
+                                                    const isAvoiding = avoidPoints.some(p => p.lat === item.lat && p.lng === item.lng);
+                                                    const category = isBeacon ? 'detenido' : getIncidentCategory(item.cause);
+
+                                                    return (
+                                                        <div
+                                                            key={item.id}
+                                                            onMouseEnter={() => focusOnPoint(item.lat, item.lon)}
+                                                            className={`group flex items-center justify-between p-3 rounded-2xl transition-all border ${isAvoiding ? 'bg-red-500/10 border-red-500/20' : 'bg-white/5 border-white/5 hover:border-white/20'}`}
+                                                        >
+                                                            <div className="flex items-center gap-3 overflow-hidden">
+                                                                <div className={`w-2 h-2 rounded-full shrink-0 ${category === 'detenido' || category === 'accident' ? 'bg-red-500 shadow-[0_0_8px_#ef4444]' : 'bg-orange-500'}`}></div>
+                                                                <div className="flex flex-col min-w-0">
+                                                                    <span className="text-[11px] font-black text-white/90 truncate">{item.road} - {isBeacon ? 'BALIZA V16' : item.cause}</span>
+                                                                    <span className="text-[8px] uppercase font-bold text-gray-500">PK {item.pk || 'N/A'}</span>
+                                                                </div>
+                                                            </div>
+                                                            <button
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    if (isBeacon) handleToggleAvoid(item);
+                                                                    else {
+                                                                        const latlng = L.latLng(item.lat, item.lon);
+                                                                        setAvoidPoints(prev => {
+                                                                            const exists = prev.find(p => p.lat === latlng.lat && p.lng === latlng.lng);
+                                                                            if (exists) return prev.filter(p => p.lat !== latlng.lat || p.lng !== latlng.lng);
+                                                                            return [...prev, latlng];
+                                                                        });
+                                                                    }
+                                                                }}
+                                                                className={`px-3 py-1.5 rounded-xl font-black text-[8px] uppercase transition-all ${isAvoiding ? 'bg-red-500 text-white shadow-lg' : 'bg-white/10 text-gray-400 group-hover:text-white group-hover:bg-white/20'}`}
+                                                            >
+                                                                {isAvoiding ? 'EVITANDO' : 'EVITAR'}
+                                                            </button>
+                                                        </div>
+                                                    );
+                                                })}
                                             </div>
                                         )}
-                                    </button>
-
-                                    {showRisksForRoute === i && route.nearBeacons.length > 0 && (
-                                        <div className="bg-white/5 rounded-2xl p-3 border border-white/5 animate-in slide-in-from-top-2 duration-300 ml-4 space-y-2">
-                                            <p className="text-[9px] font-black uppercase text-gray-500 px-1 mb-2">Desglosé de riesgos en ruta</p>
-                                            {route.nearBeacons.map((beacon) => {
-                                                const isAvoiding = avoidPoints.some(p => p.lat === beacon.lat && p.lng === beacon.lon);
-                                                return (
-                                                    <div key={beacon.id} className="flex items-center justify-between p-2.5 rounded-xl bg-white/5 border border-white/5">
-                                                        <div className="flex items-center gap-3">
-                                                            <div className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]"></div>
-                                                            <span className="text-[11px] font-black text-white/90">{beacon.road} - PK {beacon.pk}</span>
-                                                        </div>
-                                                        <button
-                                                            onClick={() => handleToggleAvoid(beacon)}
-                                                            className={`p-1.5 rounded-lg transition-all ${isAvoiding ? 'text-blue-500 bg-blue-500/10' : 'text-gray-500 hover:text-white bg-white/5'}`}
-                                                            title={isAvoiding ? "Actualmente evitando" : "Ignorar este riesgo"}
-                                                        >
-                                                            {isAvoiding ? <CheckCircle2 size={16} /> : <Zap size={16} />}
-                                                        </button>
-                                                    </div>
-                                                );
-                                            })}
-                                            {route.nearIncidents.map((incident) => {
-                                                const isAvoiding = avoidPoints.some(p => p.lat === incident.lat && p.lng === incident.lon);
-                                                return (
-                                                    <div key={incident.id} className="flex items-center justify-between p-2.5 rounded-xl bg-white/5 border border-white/5">
-                                                        <div className="flex items-center gap-3">
-                                                            <div className={`w-2 h-2 rounded-full ${incident.severity === 'high' ? 'bg-red-500 shadow-[0_0_8px_#ef4444]' : 'bg-orange-500'}`}></div>
-                                                            <span className="text-[11px] font-black text-white/90 truncate max-w-[150px]">{incident.road} - {incident.cause}</span>
-                                                        </div>
-                                                        <button
-                                                            onClick={() => {
-                                                                const latlng = L.latLng(incident.lat, incident.lon);
-                                                                setAvoidPoints(prev => {
-                                                                    const exists = prev.find(p => p.lat === latlng.lat && p.lng === latlng.lng);
-                                                                    if (exists) return prev.filter(p => p.lat !== latlng.lat || p.lng !== latlng.lng);
-                                                                    return [...prev, latlng];
-                                                                });
-                                                            }}
-                                                            className={`p-1.5 rounded-lg transition-all ${isAvoiding ? 'text-blue-500 bg-blue-500/10' : 'text-gray-500 hover:text-white bg-white/5'}`}
-                                                        >
-                                                            {isAvoiding ? <CheckCircle2 size={16} /> : <Zap size={16} />}
-                                                        </button>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
+                                    </div>
+                                );
+                            })}
                         </div>
                     </div>
                 </div>
@@ -553,7 +625,6 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
                                 { id: 'detenido', label: 'Balizas (Detenidos)', icon: Smartphone, color: 'text-red-500' },
                                 { id: 'accident', label: 'Accidentes', icon: Car, color: 'text-red-500' },
                                 { id: 'work', label: 'Obras', icon: Construction, color: 'text-amber-500' },
-                                { id: 'weather', label: 'Clima', icon: CloudRain, color: 'text-blue-500' },
                                 { id: 'general', label: 'Otros', icon: AlertTriangle, color: 'text-orange-500' }
                             ].map(filter => (
                                 <button

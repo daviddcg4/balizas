@@ -88,7 +88,14 @@ function App() {
     );
   }, [beacons, search]);
 
-  const activeCount = beacons.filter(b => b.active).length;
+  const activeCount = useMemo(() => {
+    const activeBeacons = beacons.filter(b => b.active).length;
+    const detainedVehicles = dgtIncidents.filter(inc => {
+      const c = inc.cause.toLowerCase();
+      return c.includes('detenido') || c.includes('avería') || c.includes('breakdown') || c.includes('vehicle');
+    }).length;
+    return activeBeacons + detainedVehicles;
+  }, [beacons, dgtIncidents]);
 
   const handleSearchDest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,7 +200,7 @@ function App() {
             <div className="flex items-center justify-between mb-2">
               <div className="flex items-center gap-2 text-gray-400">
                 <Activity size={16} className="text-red-500" />
-                <span className="text-[10px] font-black uppercase tracking-widest leading-none">Vías con Incidencias</span>
+                <span className="text-[10px] font-black uppercase tracking-widest leading-none">Balizas Activas</span>
               </div>
               <div className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse shadow-[0_0_8px_#ef4444]"></div>
             </div>

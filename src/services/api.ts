@@ -26,14 +26,12 @@ export const fetchBeacons = async (): Promise<Beacon[]> => {
 
         const encodedData = await response.text();
 
-        // 1. Base64 Decode
         const binaryStr = atob(encodedData);
         const bytes = new Uint8Array(binaryStr.length);
         for (let i = 0; i < binaryStr.length; i++) {
             bytes[i] = binaryStr.charCodeAt(i);
         }
 
-        // 2. XOR with key "utf-8"
         const key = "utf-8";
         const keyBytes = new TextEncoder().encode(key);
         const decodedBytes = new Uint8Array(bytes.length);
@@ -41,7 +39,6 @@ export const fetchBeacons = async (): Promise<Beacon[]> => {
             decodedBytes[i] = bytes[i] ^ keyBytes[i % keyBytes.length];
         }
 
-        // 3. UTF-8 Decode and Parse
         const jsonStr = new TextDecoder().decode(decodedBytes);
         const data = JSON.parse(jsonStr);
 

@@ -26,11 +26,9 @@ export const fetchDgtIncidents = async (): Promise<DgtIncident[]> => {
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(xmlText, "text/xml");
 
-        // Helper to get elements by local name (ignoring namespace prefix)
         const getEl = (parent: Element | Document, name: string) => {
             const tags = name.split(':');
             const localName = tags[tags.length - 1];
-            // Try with prefix first, then local name
             let results = parent.getElementsByTagName(name);
             if (results.length === 0) results = parent.getElementsByTagName(localName);
             return results;
@@ -55,11 +53,9 @@ export const fetchDgtIncidents = async (): Promise<DgtIncident[]> => {
 
                     const startTime = getEl(record, "com:overallStartTime")[0]?.textContent || "";
 
-                    // Location parsing
                     const pointCoordinates = getEl(record, "loc:pointCoordinates");
                     if (pointCoordinates.length === 0) continue;
 
-                    // Take the first point if multiple exist
                     const lat = parseFloat(getEl(pointCoordinates[0], "loc:latitude")[0]?.textContent || "0");
                     const lon = parseFloat(getEl(pointCoordinates[0], "loc:longitude")[0]?.textContent || "0");
 
@@ -71,8 +67,6 @@ export const fetchDgtIncidents = async (): Promise<DgtIncident[]> => {
                     const province = getEl(extPoint || record, "lse:province")[0]?.textContent || "";
                     const municipality = getEl(extPoint || record, "lse:municipality")[0]?.textContent || "";
 
-                    // Description (if available in current structure)
-                    // Note: DGT DATEX2 v3.6 often puts details in causeType or situationRecordType
                     const description = `${cause} on ${roadName} at km ${pk}`;
 
                     incidents.push({
