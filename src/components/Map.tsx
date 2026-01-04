@@ -8,6 +8,7 @@ import type { Beacon } from '../services/api';
 import {
     MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Save, Zap, Filter, Play, StopCircle, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield, CheckCircle2
 } from 'lucide-react';
+import { renderToString } from 'react-dom/server';
 
 // Fix for default marker icons in Leaflet + Vite
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
@@ -21,20 +22,31 @@ L.Icon.Default.mergeOptions({
     shadowUrl: markerShadow,
 });
 
-// Custom Icons
-const activeIcon = new L.DivIcon({
-    className: 'custom-div-icon',
-    html: `<div class="relative w-5 h-5"><div class="absolute inset-0 bg-red-500 rounded-full animate-ping opacity-75"></div><div class="relative bg-red-500 w-5 h-5 rounded-full border-2 border-white shadow-[0_0_15px_rgba(239,68,68,0.8)]"></div></div>`,
-    iconSize: [20, 20],
-    iconAnchor: [10, 10],
-});
+// NUEVOS ICONOS PREMIUM PARA BALIZAS
+const createBeaconIcon = (isActive: boolean) => {
+    const iconHtml = renderToString(
+        isActive
+            ? <div className="relative flex items-center justify-center">
+                <div className="absolute inset-0 bg-red-500 rounded-full animate-ping opacity-40 scale-[2.5]"></div>
+                <div className="absolute inset-0 bg-red-600 rounded-full blur-md opacity-40"></div>
+                <div className="relative bg-red-600 p-2.5 rounded-full border-2 border-white shadow-[0_0_20px_rgba(220,38,38,0.8)] flex items-center justify-center transform hover:scale-110 transition-transform">
+                    <AlertTriangle size={18} className="text-white fill-white/20" />
+                </div>
+            </div>
+            : <div className="relative flex items-center justify-center">
+                <div className="relative bg-slate-700 p-2 rounded-full border-2 border-white/40 shadow-xl flex items-center justify-center opacity-80 grayscale-[0.5] hover:grayscale-0 hover:scale-110 transition-all">
+                    <Zap size={14} className="text-white/60" />
+                </div>
+            </div>
+    );
 
-const recentIcon = new L.DivIcon({
-    className: 'custom-div-icon',
-    html: `<div class="relative w-4 h-4"><div class="bg-blue-500 w-4 h-4 rounded-full border-2 border-white shadow-lg"></div></div>`,
-    iconSize: [16, 16],
-    iconAnchor: [8, 8],
-});
+    return new L.DivIcon({
+        className: 'custom-beacon-icon',
+        html: iconHtml,
+        iconSize: isActive ? [40, 40] : [30, 30],
+        iconAnchor: isActive ? [20, 20] : [15, 15],
+    });
+};
 
 const userIcon = new L.DivIcon({
     className: 'user-location-icon',
@@ -74,7 +86,6 @@ const TILE_LAYERS = {
     terrain: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
 };
 
-// HELPER: Calcula los puntos de desvío exactos para exportar
 const calculateWaypoints = (start: L.LatLng, end: L.LatLng, avoids: L.LatLng[]) => {
     const waypoints = [start];
     if (avoids.length > 0) {
@@ -230,8 +241,6 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
 
     const openExternalNav = (app: 'google' | 'apple' | 'waze') => {
         if (!endPos || !startPos) return;
-
-        // Calculamos los puntos de paso (waypoints) para que el navegador externo los use
         const wps = calculateWaypoints(startPos, endPos, avoidPoints);
         const destination = wps[wps.length - 1];
         const intermediates = wps.slice(1, -1);
@@ -241,10 +250,8 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
             const wpString = intermediates.map(p => `${p.lat},${p.lng}`).join('|');
             url = `https://www.google.com/maps/dir/?api=1&origin=${startPos.lat},${startPos.lng}&destination=${destination.lat},${destination.lng}&waypoints=${wpString}&travelmode=driving`;
         } else if (app === 'apple') {
-            // Apple Maps solo soporta origen y destino simple por URL básica, pero Google es preferible para optimización
             url = `http://maps.apple.com/?saddr=${startPos.lat},${startPos.lng}&daddr=${destination.lat},${destination.lng}&dirflg=d`;
         } else if (app === 'waze') {
-            // Waze a menudo recalcula, pero enviamos el destino exacto
             url = `https://www.waze.com/ul?ll=${destination.lat},${destination.lng}&navigate=yes`;
         }
 
@@ -275,7 +282,7 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
                 {beacons.map(beacon => {
                     const isAvoiding = avoidPoints.some(p => p.lat === beacon.lat && p.lng === beacon.lon);
                     return (
-                        <Marker key={beacon.id} position={[beacon.lat, beacon.lon]} icon={beacon.active ? activeIcon : recentIcon}>
+                        <Marker key={beacon.id} position={[beacon.lat, beacon.lon]} icon={createBeaconIcon(beacon.active)}>
                             <Popup className="custom-popup">
                                 <div className="p-3 min-w-[200px]" style={{ color: 'var(--text-primary)' }}>
                                     <div className="flex justify-between mb-3"><h3 className="font-black text-sm uppercase"><MapPin size={14} className="inline mr-1" />{beacon.road}</h3>{beacon.active && <span className="bg-red-500/20 text-red-400 text-[9px] px-2 py-0.5 rounded-full animate-pulse border border-red-500/30">VIVO</span>}</div>
@@ -412,6 +419,7 @@ const Map = ({ beacons, destination, theme, isLoggedIn, onRequestLogin }: MapPro
                 .leaflet-routing-container { display: none !important; }
                 .leaflet-popup-tip { background: var(--bg-secondary) !important; }
                 .no-scrollbar::-webkit-scrollbar { display: none; }
+                .custom-beacon-icon { background: transparent !important; border: none !important; }
             `}</style>
         </div>
     );

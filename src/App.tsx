@@ -138,8 +138,10 @@ function App() {
             <ShieldCheck className="text-white" size={24} />
           </div>
           <div>
-            <h1 className="text-xl font-black tracking-tight uppercase italic" style={{ color: 'var(--text-primary)' }}>V16 Tracker</h1>
-            <p className="text-[10px] text-blue-400 font-bold uppercase tracking-[0.2em] leading-tight">Navegación Proactiva</p>
+            <h1 className="text-xl font-black tracking-tight uppercase italic" style={{ color: 'var(--text-primary)' }}>
+              V16 <span className="text-blue-500">LIVE</span> TRACKER
+            </h1>
+            <p className="text-[9px] text-blue-400 font-bold uppercase tracking-[0.15em] leading-tight">Red de Seguridad DGT 3.0</p>
           </div>
         </div>
 
@@ -223,7 +225,7 @@ function App() {
               <div className="p-1.5 bg-blue-600 rounded-lg">
                 <ShieldCheck className="text-white" size={16} />
               </div>
-              <span className="text-xs font-black italic uppercase tracking-tighter" style={{ color: 'var(--text-primary)' }}>V16 NAV</span>
+              <span className="text-[10px] font-black italic uppercase tracking-tighter" style={{ color: 'var(--text-primary)' }}>V16 LIVE TRACKER</span>
             </div>
             <div className="flex items-center gap-3">
               <span className="flex items-center gap-1.5 text-[10px] text-red-500 font-bold">
