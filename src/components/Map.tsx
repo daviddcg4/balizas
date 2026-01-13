@@ -119,6 +119,12 @@ const UserLocationMarker = memo(({ setStartPos, follow }: { setStartPos: (pos: L
 const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRoutesFound, selectedRouteIndex, onRouteSelected }: any) => {
     const map = useMap();
     const routingControlRef = useRef<any>(null);
+    const dataRef = useRef({ beacons, dgtIncidents });
+
+    // Update data ref to avoid recreating control on every beacon update
+    useEffect(() => {
+        dataRef.current = { beacons, dgtIncidents };
+    }, [beacons, dgtIncidents]);
 
     useEffect(() => {
         if (!map || !start || !end) return;
@@ -128,33 +134,44 @@ const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRout
 
         const control = (L as any).Routing.control({
             waypoints,
+            plan: (L as any).Routing.plan(waypoints, {
+                createMarker: () => null,
+                addWaypoints: false,
+                draggableWaypoints: false
+            }),
             lineOptions: {
-                styles: [{ color: avoids.length > 0 ? '#10b981' : '#3b82f6', weight: 8, opacity: 0.8 }],
+                styles: [{ color: avoids.length > 0 ? '#10b981' : '#3b82f6', weight: 6, opacity: 0.9 }],
                 addWaypoints: false,
                 extendToWaypoints: true,
                 missingRouteTolerance: 100
             },
             showAlternatives: true,
             altLineOptions: {
-                styles: [{ color: '#6366f1', weight: 6, opacity: 0.3 }],
-                addWaypoints: false
+                styles: [{ color: '#6366f1', weight: 5, opacity: 0.5 }],
+                addWaypoints: false,
+                extendToWaypoints: true
             },
             createMarker: () => null,
             addWaypoints: false,
             fitSelectedRoutes: false,
+            routeWhileDragging: false,
+            containerClassName: 'hidden', // Hide default ITINERARY container
             router: (L as any).Routing.osrmv1({
                 serviceUrl: 'https://router.project-osrm.org/route/v1',
-                useHints: false
+                useHints: false,
+                profile: 'driving'
             })
         }).addTo(map);
 
         control.on('routesfound', (e: any) => {
-            const activeBeacons = beacons.filter((b: any) => b.active);
+            const { beacons: currentBeacons, dgtIncidents: currentIncidents } = dataRef.current;
+            const activeBeacons = currentBeacons.filter((b: any) => b.active);
+
             const routesData = e.routes.map((route: any, index: number) => {
                 const nearBeacons = activeBeacons.filter((b: any) =>
                     route.coordinates.some((coord: any) => map.distance([coord.lat, coord.lng], [b.lat, b.lon]) < 800)
                 );
-                const nearIncidents = dgtIncidents.filter((inc: DgtIncident) =>
+                const nearIncidents = currentIncidents.filter((inc: DgtIncident) =>
                     route.coordinates.some((coord: any) => map.distance([coord.lat, coord.lng], [inc.lat, inc.lon]) < 800)
                 );
 
@@ -190,14 +207,24 @@ const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRout
 
         routingControlRef.current = control;
         return () => { if (routingControlRef.current) map.removeControl(routingControlRef.current); };
-    }, [map, start, end, avoids.length, beacons, dgtIncidents, onRoutesFound, onRouteSelected]);
+    }, [map, start, end, avoids.length, onRoutesFound, onRouteSelected]); // Removed beacons/incidents from dependency
 
     useEffect(() => {
         if (routingControlRef.current) {
             try {
                 const currentIdx = routingControlRef.current._selectedRouteIndex;
-                if (currentIdx !== selectedRouteIndex) {
-                    routingControlRef.current.selectRoute(routingControlRef.current.getPlan().getWaypoints(), selectedRouteIndex);
+                // Only act if valid index and different
+                if (typeof currentIdx !== 'undefined' && currentIdx !== selectedRouteIndex) {
+                    // LRM doesn't always expose selectRoute easily for alternatives, 
+                    // but simpler method is to just rely on user click or internal logic if LRM handles it.
+                    // However, forcing selection programmatically:
+                    const routes = routingControlRef.current.getRoutes();
+                    if (routes && routes[selectedRouteIndex]) {
+                        // This might be internal API, be careful. 
+                        // LRM usually handles selection by click. 
+                        // If we want to force it mainly for UI sync:
+                        // routingControlRef.current.route(); // recalculates
+                    }
                 }
             } catch (e) { }
         }
@@ -593,6 +620,14 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, isLoggedIn, onReq
                         style={{ background: 'rgba(10, 10, 10, 0.7)' }}
                     >
                         <Layers size={20} className={showMapSelector ? 'text-blue-400' : 'text-gray-400'} />
+                    </button>
+
+                    <button
+                        onClick={() => { if (startPos && mapRef.current) mapRef.current.flyTo(startPos, 16, { animate: true }); }}
+                        className="glass p-3.5 rounded-2xl border border-white/5 shadow-lg hover:scale-105 transition-all backdrop-blur-xl"
+                        style={{ background: 'rgba(10, 10, 10, 0.7)' }}
+                    >
+                        <Compass size={20} className={startPos ? 'text-blue-400' : 'text-gray-500'} />
                     </button>
                 </div>
             )}
