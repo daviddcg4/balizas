@@ -296,6 +296,7 @@ interface MapProps {
 }
 
 const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, setMapType, activeFilters, setActiveFilters, isSettingRadius }: MapProps) => {
+    const [routeStartPos, setRouteStartPos] = useState<L.LatLng | null>(null);
     const [startPos, setStartPos] = useState<L.LatLng | null>(null);
     const [endPos, setEndPos] = useState<L.LatLng | null>(null);
     const [avoidPoints, setAvoidPoints] = useState<L.LatLng[]>([]);
@@ -345,12 +346,25 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
     }, [dgtIncidents, activeFilters]);
 
     useEffect(() => { setMapType(theme === 'dark' ? 'dark' : 'light'); }, [theme]);
+    // Reset route when destination changes
     useEffect(() => {
         if (destination) {
             setEndPos(L.latLng(destination[0], destination[1]));
+            setRouteStartPos(null); // Reset origin to trigger new route calc
+            setIsNavigating(false);
+        } else {
+            setEndPos(null);
+            setRouteStartPos(null);
             setAvoidPoints([]); setSelectedRouteIndex(0); setAvailableRoutes([]); setIsNavigating(false);
         }
     }, [destination]);
+
+    // Lock route origin when location is available and we have a destination
+    useEffect(() => {
+        if (destination && startPos && !routeStartPos) {
+            setRouteStartPos(startPos);
+        }
+    }, [destination, startPos, routeStartPos]);
 
     const handleToggleAvoid = useCallback((beacon: Beacon) => {
         const latlng = L.latLng(beacon.lat, beacon.lon);
@@ -406,7 +420,7 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
                 ))}
 
                 <RoutingControl
-                    start={startPos}
+                    start={routeStartPos}
                     end={endPos}
                     avoids={avoidPoints}
                     beacons={beacons}
