@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo, memo, useCallback } from 'react';
+import { useEffect, useState, useRef, useMemo, memo, useCallback, type Dispatch, type SetStateAction } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap, Circle } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-routing-machine/dist/leaflet-routing-machine.css';
@@ -9,11 +9,11 @@ import 'leaflet-routing-machine';
 import 'leaflet.markercluster';
 import type { Beacon } from '../services/api';
 import {
-    MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Save, Zap, Filter, Play, StopCircle, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield,
-    Construction, Car
+    MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Filter, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield,
+    Construction, Car, X
 } from 'lucide-react';
 import { type DgtIncident } from '../services/dgtService';
-import { getBeaconIcon, getIncidentIcon, getUserIcon, getDestIcon } from '../utils/iconCache';
+import { getBeaconIcon, getIncidentIcon, getUserIcon, getDestIcon, getUserNavigationIcon } from '../utils/iconCache';
 import { useVisibleMarkers } from '../hooks/useVisibleMarkers';
 
 // Fix for default marker icons in Leaflet + Vite
@@ -33,8 +33,6 @@ interface MapProps {
     dgtIncidents: DgtIncident[];
     destination: [number, number] | null;
     theme: 'light' | 'dark';
-    isLoggedIn: boolean;
-    onRequestLogin: () => void;
 }
 
 interface RouteInfo {
@@ -97,23 +95,62 @@ const calculateWaypoints = (start: L.LatLng, end: L.LatLng, avoids: L.LatLng[]) 
     return waypoints;
 };
 
-const UserLocationMarker = memo(({ setStartPos, follow }: { setStartPos: (pos: L.LatLng) => void, follow: boolean }) => {
+const UserLocationMarker = memo(({ setStartPos, follow, isNavigating }: { setStartPos: (pos: L.LatLng) => void, follow: boolean, isNavigating: boolean }) => {
     const map = useMap();
     const [position, setPosition] = useState<L.LatLng | null>(null);
+    const [bearing, setBearing] = useState<number | null>(null);
 
     useEffect(() => {
         const onLocationFound = (e: L.LocationEvent) => {
             setPosition(e.latlng);
             setStartPos(e.latlng);
-            if (follow) map.flyTo(e.latlng, map.getZoom(), { animate: true });
+            // If location event has heading, use it (works on some mobile browsers/plugins)
+            if ((e as any).heading !== undefined && (e as any).heading !== null) {
+                setBearing((e as any).heading);
+            }
+            if (follow) {
+                // If navigating, tilt the map slightly if possible or just center
+                map.flyTo(e.latlng, map.getZoom(), { animate: true });
+            }
         };
+
+        const handleDeviceOrientation = (event: DeviceOrientationEvent) => {
+            if (event.alpha !== null) {
+                // Alpha is usually 0-360 degrees.
+                // Standard compass heading needs iOS specific adjustment sometimes (webkitCompassHeading)
+                let heading = event.alpha;
+                if ((event as any).webkitCompassHeading) {
+                    heading = (event as any).webkitCompassHeading;
+                }
+                // Simple dampening or setting could happen here, but React state update might be too frequent.
+                // For now, let's update.
+                setBearing(heading);
+            }
+        };
+
         map.locate({ watch: true, enableHighAccuracy: true });
         map.on("locationfound", onLocationFound);
-        return () => { map.stopLocate(); map.off("locationfound", onLocationFound); };
+
+        // Listen for device orientation for bearing
+        if (window.DeviceOrientationEvent) {
+            window.addEventListener('deviceorientation', handleDeviceOrientation);
+        }
+
+        return () => {
+            map.stopLocate();
+            map.off("locationfound", onLocationFound);
+            window.removeEventListener('deviceorientation', handleDeviceOrientation);
+        };
     }, [map, follow, setStartPos]);
 
-    const userIconCached = useMemo(() => getUserIcon(), []);
-    return position ? <Marker position={position} icon={userIconCached}><Popup className="custom-popup">Tu ubicación</Popup></Marker> : null;
+    const icon = useMemo(() => {
+        if (isNavigating && bearing !== null) {
+            return getUserNavigationIcon(bearing);
+        }
+        return getUserIcon();
+    }, [isNavigating, bearing]);
+
+    return position ? <Marker position={position} icon={icon} zIndexOffset={1000}><Popup className="custom-popup">Tu ubicación</Popup></Marker> : null;
 });
 
 const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRoutesFound, selectedRouteIndex, onRouteSelected }: any) => {
@@ -132,6 +169,7 @@ const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRout
 
         const waypoints = calculateWaypoints(start, end, avoids);
 
+        // Initial setup remains same, but we ensure alternatives is ON
         const control = (L as any).Routing.control({
             waypoints,
             plan: (L as any).Routing.plan(waypoints, {
@@ -147,15 +185,15 @@ const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRout
             },
             showAlternatives: true,
             altLineOptions: {
-                styles: [{ color: '#6366f1', weight: 5, opacity: 0.5 }],
+                styles: [{ color: '#a855f7', weight: 6, opacity: 0.6 }],
                 addWaypoints: false,
                 extendToWaypoints: true
             },
             createMarker: () => null,
             addWaypoints: false,
-            fitSelectedRoutes: false,
+            fitSelectedRoutes: false, // Don't zoom automatically to fit all routes every time
             routeWhileDragging: false,
-            containerClassName: 'hidden', // Hide default ITINERARY container
+            containerClassName: 'hidden',
             router: (L as any).Routing.osrmv1({
                 serviceUrl: 'https://router.project-osrm.org/route/v1',
                 useHints: false,
@@ -164,6 +202,7 @@ const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRout
         }).addTo(map);
 
         control.on('routesfound', (e: any) => {
+            // Keep existing logic to calculate safety scores
             const { beacons: currentBeacons, dgtIncidents: currentIncidents } = dataRef.current;
             const activeBeacons = currentBeacons.filter((b: any) => b.active);
 
@@ -193,21 +232,23 @@ const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRout
                 };
             });
 
-            // Sort by index but we will identify the best one in the UI
             onRoutesFound(routesData);
         });
 
         control.on('routeselected', (e: any) => {
+            // This event fires when leafet-routing-machine selects a route internally
             if (e.route) {
                 const routesArray = control._routes || [];
                 const idx = routesArray.findIndex((r: any) => r === e.route);
-                if (idx !== -1) onRouteSelected(idx);
+                if (idx !== -1) {
+                    onRouteSelected(idx);
+                }
             }
         });
 
         routingControlRef.current = control;
         return () => { if (routingControlRef.current) map.removeControl(routingControlRef.current); };
-    }, [map, start, end, avoids.length, onRoutesFound, onRouteSelected]); // Removed beacons/incidents from dependency
+    }, [map, start, end, avoids.length]); // Intentionally reduced deps to avoid re-runs
 
     useEffect(() => {
         if (routingControlRef.current) {
@@ -241,30 +282,53 @@ const MapEvents = memo(({ setMap }: { setMap: (map: L.Map) => void }) => {
     return null;
 });
 
-const Map = memo(({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestLogin }: MapProps) => {
+interface MapProps {
+    beacons: Beacon[];
+    dgtIncidents: DgtIncident[];
+    destination: [number, number] | null;
+    theme: 'light' | 'dark';
+    radius: number;
+    mapType: string;
+    setMapType: Dispatch<SetStateAction<string>>;
+    activeFilters: string[];
+    setActiveFilters: Dispatch<SetStateAction<string[]>>;
+    isSettingRadius: boolean;
+}
+
+const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, setMapType, activeFilters, setActiveFilters, isSettingRadius }: MapProps) => {
     const [startPos, setStartPos] = useState<L.LatLng | null>(null);
     const [endPos, setEndPos] = useState<L.LatLng | null>(null);
     const [avoidPoints, setAvoidPoints] = useState<L.LatLng[]>([]);
     const [availableRoutes, setAvailableRoutes] = useState<RouteInfo[]>([]);
     const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
-    const [showNavSelector, setShowNavSelector] = useState(false);
-    const [mapType, setMapType] = useState<keyof typeof TILE_LAYERS>('dark');
     const [showMapSelector, setShowMapSelector] = useState(false);
     const [showFilters, setShowFilters] = useState(false);
-    const [activeFilters, setActiveFilters] = useState<string[]>(['accident', 'work', 'general']);
+
+    // activeFilters and mapType are now props
+
     const [isNavigating, setIsNavigating] = useState(false);
-    const [showRisksForRoute, setShowRisksForRoute] = useState<number | null>(null);
     const mapRef = useRef<L.Map | null>(null);
 
-    // Marker virtualization - only render visible markers
-    const visibleBeacons = useVisibleMarkers(beacons, mapRef.current, beacons.length > 50);
-    const visibleIncidents = useVisibleMarkers(dgtIncidents, mapRef.current, dgtIncidents.length > 50);
+    // Filter by Radius + Virtualization
+    const nearbyBeacons = useMemo(() => {
+        if (!startPos) return beacons;
+        return beacons.filter(b => startPos.distanceTo(L.latLng(b.lat, b.lon)) <= radius * 1000);
+    }, [beacons, startPos, radius]);
 
-    const focusOnPoint = useCallback((lat: number, lon: number) => {
+    const nearbyIncidents = useMemo(() => {
+        if (!startPos) return dgtIncidents;
+        return dgtIncidents.filter(inc => startPos.distanceTo(L.latLng(inc.lat, inc.lon)) <= radius * 1000);
+    }, [dgtIncidents, startPos, radius]);
+
+    // Apply virtualization on the RADIUS-FILTERED list
+    const visibleBeacons = useVisibleMarkers(nearbyBeacons, mapRef.current, nearbyBeacons.length > 50);
+    const visibleIncidents = useVisibleMarkers(nearbyIncidents, mapRef.current, nearbyIncidents.length > 50);
+
+    /* const focusOnPoint = useCallback((lat: number, lon: number) => {
         if (mapRef.current) {
             mapRef.current.flyTo([lat, lon], 14, { animate: true, duration: 1.5 });
         }
-    }, []);
+    }, []); */
 
     const getIncidentCategory = (cause: string): string => {
         const c = cause.toLowerCase();
@@ -285,7 +349,6 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, isLoggedIn, onReq
         if (destination) {
             setEndPos(L.latLng(destination[0], destination[1]));
             setAvoidPoints([]); setSelectedRouteIndex(0); setAvailableRoutes([]); setIsNavigating(false);
-            setShowRisksForRoute(null);
         }
     }, [destination]);
 
@@ -314,26 +377,6 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, isLoggedIn, onReq
         }
     };
 
-    const openExternalNav = (app: 'google' | 'apple' | 'waze') => {
-        if (!endPos || !startPos) return;
-        const wps = calculateWaypoints(startPos, endPos, avoidPoints);
-        const destination = wps[wps.length - 1];
-        const intermediates = wps.slice(1, -1);
-
-        let url = '';
-        if (app === 'google') {
-            const wpString = intermediates.map(p => `${p.lat},${p.lng}`).join('|');
-            url = `https://www.google.com/maps/dir/?api=1&origin=${startPos.lat},${startPos.lng}&destination=${destination.lat},${destination.lng}&waypoints=${wpString}&travelmode=driving`;
-        } else if (app === 'apple') {
-            url = `http://maps.apple.com/?saddr=${startPos.lat},${startPos.lng}&daddr=${destination.lat},${destination.lng}&dirflg=d`;
-        } else if (app === 'waze') {
-            url = `https://www.waze.com/ul?ll=${destination.lat},${destination.lng}&navigate=yes`;
-        }
-
-        window.open(url, '_blank');
-        setShowNavSelector(false);
-    };
-
     const currentRoute = availableRoutes[selectedRouteIndex];
     const firstInstruction = currentRoute?.instructions?.[0];
 
@@ -341,8 +384,10 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, isLoggedIn, onReq
         <div className="w-full h-full relative text-black dark:text-white">
             <MapContainer center={[40.41, -3.70]} zoom={6} className="w-full h-full" zoomControl={false}>
                 <MapEvents setMap={(map) => { mapRef.current = map; }} />
-                <TileLayer url={TILE_LAYERS[mapType]} attribution="&copy; OpenStreetMap" />
-                <UserLocationMarker setStartPos={setStartPos} follow={isNavigating} />
+                <TileLayer
+                    url={(TILE_LAYERS as any)[mapType]}
+                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                /><UserLocationMarker setStartPos={setStartPos} follow={isNavigating} isNavigating={isNavigating} />
                 {endPos && <Marker position={endPos} icon={getDestIcon()}><Popup className="custom-popup">Destino</Popup></Marker>}
 
                 {avoidPoints.map((pos, idx) => (
@@ -428,219 +473,246 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, isLoggedIn, onReq
             </MapContainer>
 
             {isNavigating && currentRoute && (
-                <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[3000] w-[90%] max-w-md animate-in slide-in-from-top-12 duration-500">
-                    <div className="glass-deep p-6 rounded-[32px] border-2 border-blue-500/30 shadow-2xl flex items-center gap-6">
-                        <div className="p-4 bg-white/5 rounded-2xl border border-white/10">{firstInstruction?.text.includes('izquierda') ? <ArrowUpLeft size={36} className="text-blue-400" /> : firstInstruction?.text.includes('derecha') ? <ArrowUpRight size={36} className="text-blue-400" /> : <ArrowUp size={36} className="text-white" />}</div>
-                        <div className="flex-1">
-                            <p className="text-[10px] font-black uppercase text-blue-400 mb-1">Maniobra</p>
-                            <h2 className="text-xl font-black text-white leading-tight">{firstInstruction?.text || 'Siga la ruta'}</h2>
+                <div className="absolute top-0 left-0 w-full h-full pointer-events-none z-[3000]">
+                    {/* Top Instruction Panel */}
+                    <div className="absolute top-28 left-4 right-4 pointer-events-auto animate-in slide-in-from-top-12 duration-500">
+                        <div className="glass-deep p-5 rounded-[2rem] border-2 border-green-500/30 shadow-2xl flex items-center gap-5 bg-[#0a200a]/60 backdrop-blur-3xl">
+                            <div className="p-4 bg-green-500 rounded-2xl shadow-[0_0_20px_rgba(34,197,94,0.4)] flex-shrink-0">
+                                {firstInstruction?.text.includes('izquierda') ? <ArrowUpLeft size={32} className="text-black" /> :
+                                    firstInstruction?.text.includes('derecha') ? <ArrowUpRight size={32} className="text-black" /> :
+                                        <ArrowUp size={32} className="text-black" />}
+                            </div>
+                            <div className="flex-1 overflow-hidden">
+                                <p className="text-[10px] font-black uppercase text-green-400 mb-0.5 tracking-widest">Próxima Maniobra</p>
+                                <h2 className="text-xl font-black text-white leading-tight line-clamp-2">{firstInstruction?.text || 'Siga la ruta'}</h2>
+                            </div>
                         </div>
                     </div>
-                    <div className="fixed bottom-10 left-1/2 -translate-x-1/2 w-full max-w-sm px-4">
-                        <div className="glass p-5 rounded-[28px] border border-white/10 flex items-center justify-between shadow-3xl">
-                            <div className="text-center"><p className="text-[9px] uppercase font-bold text-gray-500">Tiempo</p><p className="text-lg font-black text-white">{Math.round(currentRoute.summary.totalTime / 60)} min</p></div>
-                            <button onClick={() => setIsNavigating(false)} className="w-14 h-14 bg-red-500 rounded-full flex items-center justify-center shadow-xl active:scale-90 transition-all"><StopCircle size={28} className="text-white" /></button>
-                            <div className="text-center"><p className="text-[9px] uppercase font-bold text-gray-500">Distancia</p><p className="text-lg font-black text-white">{(currentRoute.summary.totalDistance / 1000).toFixed(1)} km</p></div>
+
+                    {/* Bottom Stats Panel */}
+                    <div className="absolute bottom-6 left-4 right-4 pointer-events-auto animate-in slide-in-from-bottom-12 duration-500">
+                        <div className="glass p-4 rounded-[2.5rem] border border-white/10 flex items-center justify-between shadow-3xl bg-black/80 backdrop-blur-xl">
+                            <div className="text-center pl-4 flex flex-col items-center">
+                                <p className="text-lg font-black text-green-400 leading-none">{new Date(Date.now() + currentRoute.summary.totalTime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                                <p className="text-[8px] font-bold text-gray-400 uppercase mt-1">Llegada</p>
+                            </div>
+
+                            <button onClick={() => setIsNavigating(false)} className="w-16 h-16 bg-red-600 rounded-full flex items-center justify-center shadow-2xl active:scale-90 transition-all border-4 border-black/50 mx-4">
+                                <X size={32} className="text-white" />
+                            </button>
+
                         </div>
                     </div>
                 </div>
             )}
 
+            {/* Route Selection Interface (Bottom) */}
             {!isNavigating && availableRoutes.length > 0 && (
-                <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[2000] w-[95%] max-w-md animate-in slide-in-from-bottom-6 duration-500">
-                    <div className="glass p-5 rounded-[36px] shadow-3xl border border-white/10 flex flex-col gap-4">
-                        <div className="flex items-center justify-between px-2">
-                            <div className="flex items-center gap-3">
-                                <div className="p-2 bg-emerald-500 rounded-xl"><NavIcon size={18} className="text-white" /></div>
-                                <h4 className="text-sm font-black" style={{ color: 'var(--text-primary)' }}>Ruta Inteligente</h4>
-                            </div>
-                            <div className="flex items-center gap-2">
-                                <button onClick={handleAutoAvoid} className="p-2.5 rounded-xl bg-orange-500/10 text-orange-500 border border-orange-500/20" title="Auto-Evitar riesgos cercanos"><Filter size={18} /></button>
-                                <button onClick={() => { if (!isLoggedIn) onRequestLogin(); else alert('Ruta guardada'); }} className="p-2.5 rounded-xl bg-white/5 text-emerald-500 border border-emerald-500/10"><Save size={18} /></button>
-                                <button onClick={() => setShowNavSelector(!showNavSelector)} className="px-5 py-2.5 rounded-xl bg-blue-600 text-white font-black text-[10px] uppercase shadow-xl flex items-center gap-2">
-                                    <Play size={16} fill="white" /> Navegar
-                                </button>
-                                <button onClick={() => { setEndPos(null); setAvailableRoutes([]); }} className="p-2 text-gray-400 hover:text-red-400"><Zap size={18} /></button>
-                            </div>
-                        </div>
+                <div className="absolute bottom-4 left-0 w-full z-[2000] flex flex-col justify-end pointer-events-none">
 
-                        {showNavSelector && (
-                            <div className="bg-black/20 dark:bg-white/5 rounded-3xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 border border-white/10 animate-in zoom-in-95 duration-300">
-                                <button onClick={() => { setIsNavigating(true); setShowNavSelector(false); }} className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-white/10 transition-all border border-blue-500/30 group">
-                                    <div className="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center p-2 shadow-lg group-hover:scale-110 transition-transform"><NavIcon size={20} className="text-white" /></div>
-                                    <span className="text-[9px] font-black uppercase text-gray-400">ESTA APP</span>
-                                </button>
-                                <button onClick={() => openExternalNav('google')} className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-white/10 transition-all border border-white/5 group">
-                                    <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center p-2 shadow-lg group-hover:scale-110 transition-transform"><img src="https://www.google.com/s2/favicons?domain=maps.google.com&sz=64" alt="G" className="w-full" /></div>
-                                    <span className="text-[9px] font-black uppercase text-gray-400">GOOGLE</span>
-                                </button>
-                                <button onClick={() => openExternalNav('waze')} className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-white/10 transition-all border border-white/5 group">
-                                    <div className="w-10 h-10 rounded-full bg-[#33CCFF] flex items-center justify-center p-2 shadow-lg group-hover:scale-110 transition-transform"><img src="https://www.google.com/s2/favicons?domain=waze.com&sz=64" alt="W" className="w-full" /></div>
-                                    <span className="text-[9px] font-black uppercase text-gray-400">WAZE</span>
-                                </button>
-                                <button onClick={() => openExternalNav('apple')} className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-white/10 transition-all border border-white/5 group">
-                                    <div className="w-10 h-10 rounded-full bg-black/50 flex items-center justify-center p-2 shadow-lg group-hover:scale-110 transition-transform"><Smartphone size={20} className="text-white" /></div>
-                                    <span className="text-[9px] font-black uppercase text-gray-400">APPLE</span>
-                                </button>
-                            </div>
-                        )}
+                    {/* Action Buttons Row */}
+                    <div className="pointer-events-auto flex items-center justify-end px-4 mb-4 gap-2">
+                        <div className="flex-1"></div>
+                        <button onClick={handleAutoAvoid} className="p-3 rounded-full bg-orange-500 text-white shadow-xl hover:scale-110 transition-transform" title="Auto-Evitar riesgos"><Filter size={20} /></button>
+                        <button onClick={() => { setEndPos(null); setAvailableRoutes([]); }} className="p-3 rounded-full bg-red-500 text-white shadow-xl hover:scale-110 transition-transform" title="Cancelar"><X size={20} /></button>
+                    </div>
 
-                        <div className="flex flex-col gap-2 max-h-56 overflow-y-auto no-scrollbar">
-                            {availableRoutes.sort((a, b) => a.safetyScore - b.safetyScore).map((route, i) => {
-                                const isBest = i === 0;
-                                const hasRisks = route.beaconsCount + route.incidentsCount > 0;
+                    {/* Cards Carousel */}
+                    <div className="pointer-events-auto overflow-x-auto no-scrollbar snap-x snap-center px-4 pb-6 flex gap-3 w-full">
+                        {availableRoutes.sort((a, b) => a.safetyScore - b.safetyScore).map((route, i) => {
+                            const isBest = i === 0;
+                            const hasRisks = route.beaconsCount + route.incidentsCount > 0;
+                            const isSelected = selectedRouteIndex === route.index;
+                            const arrivalTime = new Date(Date.now() + route.summary.totalTime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-                                return (
-                                    <div key={route.index} className="flex flex-col gap-2">
-                                        <button
-                                            onClick={() => setSelectedRouteIndex(route.index)}
-                                            className={`p-4 rounded-2xl border-2 transition-all flex items-center justify-between ${selectedRouteIndex === route.index ? (hasRisks ? 'bg-red-500/10 border-red-500/30' : 'bg-emerald-500/10 border-emerald-500/30') : 'bg-white/5 border-white/5 opacity-60'}`}
-                                        >
-                                            <div className="flex items-center gap-4">
-                                                <Compass size={20} className={hasRisks ? 'text-red-500' : 'text-emerald-500'} />
-                                                <div className="text-left">
-                                                    <div className="flex items-center gap-2">
-                                                        <p className="text-xs font-black" style={{ color: 'var(--text-primary)' }}>
-                                                            Alternativa {route.index + 1}
-                                                        </p>
-                                                        {isBest && !hasRisks && <span className="text-[8px] bg-emerald-500 text-white px-1.5 py-0.5 rounded-md font-black italic">ÓPTIMA</span>}
-                                                    </div>
-                                                    <p className="text-[10px] opacity-60">{(route.summary.totalDistance / 1000).toFixed(1)} km · {Math.round(route.summary.totalTime / 60)} min</p>
-                                                </div>
+                            return (
+                                <div key={route.index} className="flex-none w-[85%] max-w-[320px] snap-center">
+                                    <button
+                                        onClick={() => setSelectedRouteIndex(route.index)}
+                                        className={`w-full p-4 rounded-3xl border-2 transition-all flex flex-col gap-2 text-left relative overflow-hidden shadow-xl ${isSelected ? 'bg-[#1e40af] border-blue-400 text-white scale-[1.02]' : 'bg-[#18181b]/90 border-white/10 text-gray-300'}`}
+                                    >
+                                        <div className="flex justify-between items-start">
+                                            <div>
+                                                <span className={`text-2xl font-black ${isSelected ? 'text-white' : 'text-gray-100'}`}>{Math.round(route.summary.totalTime / 60)} min</span>
+                                                <p className="text-xs opacity-70">{(route.summary.totalDistance / 1000).toFixed(1)} km • {arrivalTime}</p>
                                             </div>
-                                            {hasRisks ? (
-                                                <div onClick={(e) => { e.stopPropagation(); setShowRisksForRoute(showRisksForRoute === route.index ? null : route.index); }} className="bg-red-500/15 px-3 py-1.5 rounded-xl border border-red-500/30 text-red-500 text-[9px] font-black uppercase flex items-center gap-1.5 hover:bg-red-500/25 transition-colors cursor-pointer">
-                                                    <AlertTriangle size={12} /> {route.beaconsCount + route.incidentsCount} Riesgos
-                                                </div>
-                                            ) : (
-                                                <div className="bg-emerald-500/15 px-3 py-1.5 rounded-xl border border-emerald-500/30 text-emerald-500 text-[9px] font-black uppercase flex items-center gap-1.5">
-                                                    <Shield size={12} /> Segura
-                                                </div>
-                                            )}
-                                        </button>
+                                            {isBest && !hasRisks && <span className="bg-emerald-500 text-white text-[10px] font-bold px-2 py-1 rounded-full uppercase">Mejor Opción</span>}
+                                        </div>
 
-                                        {showRisksForRoute === route.index && (route.nearBeacons.length > 0 || route.nearIncidents.length > 0) && (
-                                            <div className="bg-white/5 rounded-2xl p-4 border border-white/5 animate-in slide-in-from-top-2 duration-300 ml-4 space-y-3">
-                                                <p className="text-[9px] font-black uppercase text-gray-500 px-1 mb-2 tracking-widest">Incidentes detectados en trayectoria</p>
-
-                                                {[...route.nearBeacons, ...route.nearIncidents].map((item: any) => {
-                                                    const isBeacon = 'imei' in item;
-                                                    const isAvoiding = avoidPoints.some(p => p.lat === item.lat && p.lng === item.lng);
-                                                    const category = isBeacon ? 'detenido' : getIncidentCategory(item.cause);
-
-                                                    return (
-                                                        <div
-                                                            key={item.id}
-                                                            onMouseEnter={() => focusOnPoint(item.lat, item.lon)}
-                                                            className={`group flex items-center justify-between p-3 rounded-2xl transition-all border ${isAvoiding ? 'bg-red-500/10 border-red-500/20' : 'bg-white/5 border-white/5 hover:border-white/20'}`}
-                                                        >
-                                                            <div className="flex items-center gap-3 overflow-hidden">
-                                                                <div className={`w-2 h-2 rounded-full shrink-0 ${category === 'detenido' || category === 'accident' ? 'bg-red-500 shadow-[0_0_8px_#ef4444]' : 'bg-orange-500'}`}></div>
-                                                                <div className="flex flex-col min-w-0">
-                                                                    <span className="text-[11px] font-black text-white/90 truncate">{item.road} - {isBeacon ? 'BALIZA V16' : item.cause}</span>
-                                                                    <span className="text-[8px] uppercase font-bold text-gray-500">PK {item.pk || 'N/A'}</span>
-                                                                </div>
-                                                            </div>
-                                                            <button
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    if (isBeacon) handleToggleAvoid(item);
-                                                                    else {
-                                                                        const latlng = L.latLng(item.lat, item.lon);
-                                                                        setAvoidPoints(prev => {
-                                                                            const exists = prev.find(p => p.lat === latlng.lat && p.lng === latlng.lng);
-                                                                            if (exists) return prev.filter(p => p.lat !== latlng.lat || p.lng !== latlng.lng);
-                                                                            return [...prev, latlng];
-                                                                        });
-                                                                    }
-                                                                }}
-                                                                className={`px-3 py-1.5 rounded-xl font-black text-[8px] uppercase transition-all ${isAvoiding ? 'bg-red-500 text-white shadow-lg' : 'bg-white/10 text-gray-400 group-hover:text-white group-hover:bg-white/20'}`}
-                                                            >
-                                                                {isAvoiding ? 'EVITANDO' : 'EVITAR'}
-                                                            </button>
-                                                        </div>
-                                                    );
-                                                })}
+                                        {hasRisks ? (
+                                            <div className="flex items-center gap-2 text-red-300 bg-red-500/20 px-3 py-1.5 rounded-lg mt-1 w-fit">
+                                                <AlertTriangle size={14} />
+                                                <span className="text-[10px] font-bold uppercase">{route.beaconsCount + route.incidentsCount} Riesgos</span>
+                                            </div>
+                                        ) : (
+                                            <div className="flex items-center gap-2 text-emerald-300 bg-emerald-500/20 px-3 py-1.5 rounded-lg mt-1 w-fit">
+                                                <Shield size={14} />
+                                                <span className="text-[10px] font-bold uppercase">Vía Limpia</span>
                                             </div>
                                         )}
-                                    </div>
-                                );
-                            })}
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </div>
+
+                    <div className="pointer-events-auto px-4 pb-4">
+                        <button
+                            onClick={() => setIsNavigating(true)}
+                            className="w-full py-4 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-black uppercase tracking-widest shadow-2xl flex items-center justify-center gap-2 text-lg"
+                        >
+                            <NavIcon size={24} /> Iniciar Navegación
+                        </button>
+                    </div>
+
+                </div>
+            )}
+
+            {/* Mobile Glass Dock - Action Bar HIDDEN when displaying routes or setting radius */}
+            {!isNavigating && availableRoutes.length === 0 && !isSettingRadius && (
+                <div className="absolute bottom-6 left-4 right-4 z-[2000] flex flex-col gap-4 pointer-events-none md:hidden">
+
+                    {/* Filters Panel */}
+                    {showFilters && (
+                        <div className="glass p-4 rounded-3xl flex flex-col gap-2 border border-white/5 animate-in slide-in-from-bottom-10 fade-in duration-300 shadow-2xl pointer-events-auto mx-2 mb-2" style={{ background: theme === 'dark' ? 'rgba(10, 10, 10, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}>
+                            <div className="flex items-center justify-between mb-2 px-1">
+                                <p className="text-[10px] font-black uppercase tracking-widest text-blue-500">Capas de Incidencias</p>
+                                <button onClick={() => setShowFilters(false)} className="p-1 rounded-full hover:bg-white/10"><ArrowUp size={14} className="rotate-180 text-gray-400" /></button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                                {[
+                                    { id: 'detenido', label: 'Balizas V16', icon: Smartphone, color: 'text-red-500', bg: 'bg-red-500/10' },
+                                    { id: 'accident', label: 'Accidentes', icon: Car, color: 'text-orange-500', bg: 'bg-orange-500/10' },
+                                    { id: 'work', label: 'Obras', icon: Construction, color: 'text-amber-500', bg: 'bg-amber-500/10' },
+                                    { id: 'general', label: 'Otros', icon: AlertTriangle, color: 'text-blue-500', bg: 'bg-blue-500/10' }
+                                ].map(filter => (
+                                    <button
+                                        key={filter.id}
+                                        onClick={() => setActiveFilters(prev => prev.includes(filter.id) ? prev.filter(f => f !== filter.id) : [...prev, filter.id])}
+                                        className={`flex items-center gap-3 px-3 py-3 rounded-xl transition-all border ${activeFilters.includes(filter.id) ? `border-blue-500/30 ${filter.bg}` : 'border-transparent hover:bg-white/5 opacity-60 grayscale'}`}
+                                    >
+                                        <filter.icon size={16} className={filter.color} />
+                                        <span className={`text-[11px] font-bold ${theme === 'dark' ? 'text-gray-200' : 'text-gray-800'}`}>{filter.label}</span>
+                                        {activeFilters.includes(filter.id) && <div className="ml-auto w-1.5 h-1.5 rounded-full bg-blue-500 shadow-[0_0_6px_#3b82f6]"></div>}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
+                    )}
+
+                    {/* Map Layers Selector */}
+                    {showMapSelector && (
+                        <div className="glass p-4 rounded-3xl flex flex-col gap-2 border border-white/5 animate-in slide-in-from-bottom-10 fade-in duration-300 shadow-2xl pointer-events-auto mx-2 mb-2" style={{ background: theme === 'dark' ? 'rgba(10, 10, 10, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}>
+                            <div className="flex items-center justify-between mb-2 px-1">
+                                <p className="text-[10px] font-black uppercase tracking-widest text-blue-500">Tipo de Mapa</p>
+                                <button onClick={() => setShowMapSelector(false)} className="p-1 rounded-full hover:bg-white/10"><ArrowUp size={14} className="rotate-180 text-gray-400" /></button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                                {Object.keys(TILE_LAYERS).map(type => (
+                                    <button
+                                        key={type}
+                                        onClick={() => { setMapType(type as any); setShowMapSelector(false); }}
+                                        className={`px-4 py-3 rounded-xl text-[10px] font-black uppercase tracking-wide transition-all border ${mapType === type ? 'bg-blue-500/20 text-blue-500 border-blue-500/30' : 'text-gray-400 border-transparent hover:bg-white/5 hover:text-gray-300'}`}
+                                    >
+                                        {type}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* The DOCK */}
+                    <div className="glass h-16 rounded-[2.5rem] px-2 flex items-center justify-between pointer-events-auto shadow-2xl border border-white/5 backdrop-blur-2xl" style={{ background: theme === 'dark' ? 'rgba(15, 15, 15, 0.75)' : 'rgba(255, 255, 255, 0.75)' }}>
+                        <button
+                            onClick={() => { if (startPos && mapRef.current) mapRef.current.flyTo(startPos, 16, { animate: true, duration: 1.5 }); }}
+                            className={`w-12 h-12 rounded-full flex items-center justify-center transition-all ${startPos ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30' : 'bg-gray-500/10 text-gray-400'}`}
+                        >
+                            <Compass size={22} className={startPos ? 'animate-pulse-slow' : ''} />
+                        </button>
+
+                        <div className="w-[1px] h-8 bg-gray-500/20 mx-1"></div>
+
+                        <button
+                            onClick={() => { setShowFilters(!showFilters); setShowMapSelector(false); }}
+                            className={`flex-1 flex flex-col items-center justify-center gap-0.5 h-full rounded-2xl transition-all ${showFilters ? 'bg-white/5' : 'hover:bg-white/5'}`}
+                        >
+                            <Filter size={20} className={activeFilters.length > 0 ? 'text-blue-500' : 'text-gray-400'} />
+                            <span className="text-[9px] font-bold uppercase text-gray-500 tracking-wide">Filtros</span>
+                        </button>
+
+                        <button
+                            onClick={() => { setShowMapSelector(!showMapSelector); setShowFilters(false); }}
+                            className={`flex-1 flex flex-col items-center justify-center gap-0.5 h-full rounded-2xl transition-all ${showMapSelector ? 'bg-white/5' : 'hover:bg-white/5'}`}
+                        >
+                            <Layers size={20} className={showMapSelector ? 'text-blue-500' : 'text-gray-400'} />
+                            <span className="text-[9px] font-bold uppercase text-gray-500 tracking-wide">Capas</span>
+                        </button>
                     </div>
                 </div>
             )}
 
-            {!isNavigating && (
-                <div className="absolute bottom-6 left-6 z-[2000] flex flex-col items-start gap-3">
-                    {showFilters && (
-                        <div className="glass p-4 rounded-3xl flex flex-col gap-2 border border-white/5 animate-in slide-in-from-left-4 duration-300 min-w-[220px] shadow-xl" style={{ background: 'rgba(10, 10, 10, 0.85)' }}>
-                            <p className="text-[9px] font-bold uppercase tracking-wider text-gray-400 px-1 mb-1">Filtrar Incidencias</p>
-                            {[
-                                { id: 'detenido', label: 'Balizas (Detenidos)', icon: Smartphone, color: 'text-red-400' },
-                                { id: 'accident', label: 'Accidentes', icon: Car, color: 'text-red-400' },
-                                { id: 'work', label: 'Obras', icon: Construction, color: 'text-amber-400' },
-                                { id: 'general', label: 'Otros', icon: AlertTriangle, color: 'text-orange-400' }
-                            ].map(filter => (
-                                <button
-                                    key={filter.id}
-                                    onClick={() => setActiveFilters(prev => prev.includes(filter.id) ? prev.filter(f => f !== filter.id) : [...prev, filter.id])}
-                                    className={`flex items-center justify-between px-3 py-2 rounded-xl transition-all ${activeFilters.includes(filter.id) ? 'bg-white/5 border border-white/10' : 'opacity-50 hover:opacity-80 hover:bg-white/5'}`}
-                                >
-                                    <div className="flex items-center gap-2.5">
-                                        <filter.icon size={14} className={filter.color} />
-                                        <span className="text-[10px] font-medium tracking-tight text-gray-300">{filter.label}</span>
-                                    </div>
-                                    <div className={`w-1.5 h-1.5 rounded-full transition-all ${activeFilters.includes(filter.id) ? 'bg-blue-400 shadow-[0_0_6px_#60a5fa]' : 'bg-gray-600'}`}></div>
-                                </button>
-                            ))}
-                        </div>
-                    )}
-                    <button
-                        onClick={() => { setShowFilters(!showFilters); setShowMapSelector(false); }}
-                        className="glass p-3.5 rounded-2xl border border-white/5 shadow-lg hover:scale-105 transition-all backdrop-blur-xl"
-                        style={{ background: 'rgba(10, 10, 10, 0.7)' }}
-                    >
-                        <Filter size={20} className={showFilters ? 'text-blue-400' : 'text-gray-400'} />
-                    </button>
-                </div>
-            )}
-
-            {!isNavigating && (
-                <div className="absolute bottom-6 right-6 z-[2000] flex flex-col items-end gap-3">
-
-                    {showMapSelector && (
+            {/* Desktop Controls (Legacy/Side) - Mantener visible en PC sin cambios drásticos */}
+            <div className="hidden md:block absolute bottom-6 right-6 z-[2000] flex flex-col items-end gap-3">
+                {
+                    showMapSelector && (
                         <div className="glass p-3 rounded-2xl flex flex-col gap-1.5 border border-white/5 animate-in slide-in-from-right-4 duration-300 shadow-xl" style={{ background: 'rgba(10, 10, 10, 0.85)' }}>
                             {Object.keys(TILE_LAYERS).map(type => <button key={type} onClick={() => { setMapType(type as any); setShowMapSelector(false); }} className={`px-4 py-2 rounded-xl text-[9px] font-medium uppercase tracking-wide transition-all ${mapType === type ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30' : 'text-gray-400 hover:bg-white/5 hover:text-gray-300'}`}>{type}</button>)}
                         </div>
-                    )}
-                    <button
-                        onClick={() => { setShowMapSelector(!showMapSelector); setShowFilters(false); }}
-                        className="glass p-3.5 rounded-2xl border border-white/5 shadow-lg hover:scale-105 transition-all backdrop-blur-xl"
-                        style={{ background: 'rgba(10, 10, 10, 0.7)' }}
-                    >
-                        <Layers size={20} className={showMapSelector ? 'text-blue-400' : 'text-gray-400'} />
-                    </button>
-
-                    <button
-                        onClick={() => { if (startPos && mapRef.current) mapRef.current.flyTo(startPos, 16, { animate: true }); }}
-                        className="glass p-3.5 rounded-2xl border border-white/5 shadow-lg hover:scale-105 transition-all backdrop-blur-xl"
-                        style={{ background: 'rgba(10, 10, 10, 0.7)' }}
-                    >
-                        <Compass size={20} className={startPos ? 'text-blue-400' : 'text-gray-500'} />
-                    </button>
-                </div>
-            )}
+                    )
+                }
+                <button
+                    onClick={() => { setShowMapSelector(!showMapSelector); setShowFilters(false); }}
+                    className="glass p-3.5 rounded-2xl border border-white/5 shadow-lg hover:scale-105 transition-all backdrop-blur-xl"
+                    style={{ background: 'rgba(10, 10, 10, 0.7)' }}
+                >
+                    <Layers size={20} className={showMapSelector ? 'text-blue-400' : 'text-gray-400'} />
+                </button>
+                <button
+                    onClick={() => { if (startPos && mapRef.current) mapRef.current.flyTo(startPos, 16, { animate: true }); }}
+                    className="glass p-3.5 rounded-2xl border border-white/5 shadow-lg hover:scale-105 transition-all backdrop-blur-xl"
+                    style={{ background: 'rgba(10, 10, 10, 0.7)' }}
+                >
+                    <Compass size={20} className={startPos ? 'text-blue-400' : 'text-gray-500'} />
+                </button>
+            </div>
 
             <style>{`
                 .leaflet-popup-content-wrapper { background: var(--bg-secondary) !important; color: var(--text-primary) !important; border: 1px solid var(--border-color); backdrop-filter: blur(24px); border-radius: 20px !important; padding: 0 !important; }
-                .leaflet-routing-container { display: none !important; }
-                .leaflet-popup-tip { background: var(--bg-secondary) !important; }
-                .no-scrollbar::-webkit-scrollbar { display: none; }
-                .custom-beacon-icon, .custom-incident-icon { background: transparent !important; border: none !important; }
+                .leaflet-popup-tip { background: var(--bg-secondary) !important; border: 1px solid var(--border-color); }
+                .leaflet-control-zoom { border: 0 !important; margin-right: 24px !important; margin-bottom: 100px !important; }
+                .leaflet-bar a { background-color: rgba(15, 15, 15, 0.8) !important; color: #fff !important; border-bottom: 1px solid rgba(255,255,255,0.1) !important; backdrop-filter: blur(12px); }
+                .leaflet-bar a:hover { background-color: #2563eb !important; }
+                
+                /* CRITICAL: Force route visibility */
+                .leaflet-routing-container { display: none !important; } 
+                path.leaflet-interactive { stroke-linecap: round; stroke-linejoin: round; }
+                /* OSRM Route Lines specific fix */
+                .leaflet-overlay-pane svg path { pointer-events: auto; }
+                
+                /* Ocultar botones desktop en móvil */
+                @media (max-width: 768px) {
+                    .leaflet-control-zoom { display: none !important; }
+                }
+                .glass-dock {
+                    background: rgba(15, 15, 15, 0.8);
+                    backdrop-filter: blur(20px);
+                    -webkit-backdrop-filter: blur(20px);
+                    border: 1px solid rgba(255, 255, 255, 0.1);
+                }
+                .animate-pulse-slow { animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
             `}</style>
         </div>
     );
+}, (prev, next) => {
+    // Custom comparison for performance if needed, but standard deep check usually fine for these props
+    return prev.beacons === next.beacons &&
+        prev.dgtIncidents === next.dgtIncidents &&
+        prev.destination === next.destination &&
+        prev.theme === next.theme &&
+        prev.radius === next.radius &&
+        prev.mapType === next.mapType &&
+        prev.activeFilters === next.activeFilters &&
+        prev.isSettingRadius === next.isSettingRadius;
 });
 
 export default Map;

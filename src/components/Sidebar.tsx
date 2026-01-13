@@ -1,4 +1,4 @@
-import { X, User, LogOut, Sun, Moon, Navigation as NavIcon, Info } from 'lucide-react';
+import { X, User, LogOut, Sun, Moon, Navigation as NavIcon, Info, Maximize } from 'lucide-react';
 import { type ReactNode } from 'react';
 
 interface SidebarProps {
@@ -9,10 +9,12 @@ interface SidebarProps {
     user: any;
     onLogin: () => void;
     onLogout: () => void;
+    radius: number;
+    onStartSetRadius: () => void;
     children?: ReactNode;
 }
 
-const Sidebar = ({ isOpen, onClose, theme, onToggleTheme, user, onLogin, onLogout, children }: SidebarProps) => {
+const Sidebar = ({ isOpen, onClose, theme, onToggleTheme, user, onLogin, onLogout, radius, onStartSetRadius, children }: SidebarProps) => {
     return (
         <>
             {/* Overlay */}
@@ -29,9 +31,8 @@ const Sidebar = ({ isOpen, onClose, theme, onToggleTheme, user, onLogin, onLogou
                     }`}
                 style={{
                     background: theme === 'dark'
-                        ? 'rgba(15, 15, 15, 0.98)'
-                        : 'rgba(255, 255, 255, 0.98)',
-                    backdropFilter: 'blur(20px)',
+                        ? '#121212'
+                        : '#ffffff',
                     borderRight: theme === 'dark' ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid rgba(0, 0, 0, 0.1)'
                 }}
             >
@@ -71,6 +72,21 @@ const Sidebar = ({ isOpen, onClose, theme, onToggleTheme, user, onLogin, onLogou
                         <span className="text-sm font-medium" style={{ color: theme === 'dark' ? '#e5e7eb' : '#374151' }}>
                             {theme === 'dark' ? 'Tema Claro' : 'Tema Oscuro'}
                         </span>
+                    </button>
+
+                    {/* Radius Settings Button */}
+                    <button
+                        onClick={onStartSetRadius}
+                        className="w-full flex items-center justify-between px-4 py-3 rounded-xl hover:bg-white/5 transition-all group"
+                    >
+                        <div className="flex items-center gap-3">
+                            <Maximize size={20} className="text-blue-500" />
+                            <div className="text-left">
+                                <span className="block text-sm font-medium" style={{ color: theme === 'dark' ? '#e5e7eb' : '#374151' }}>Radio de Alerta</span>
+                                <span className="text-[10px] text-gray-500 font-mono">Actual: {radius} km</span>
+                            </div>
+                        </div>
+                        <div className="w-1.5 h-1.5 rounded-full bg-blue-500 group-hover:scale-125 transition-transform"></div>
                     </button>
 
                     {/* User Section */}

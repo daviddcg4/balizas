@@ -135,3 +135,40 @@ export const getDestIcon = (): L.DivIcon => {
     iconCache.set(key, icon);
     return icon;
 };
+
+export const getUserNavigationIcon = (bearing: number): L.DivIcon => {
+    // Round bearing to avoid too many cache entries, though for rotation we might just want to use a style transform
+    // But Leaflet icons are static HTML. Better approach: Create a generic icon wrapper that rotates the inner SVG.
+    // However, if we cache every degree, we explode memory.
+    // BETTER STRATEGY properly supported by Leaflet DivIcon:
+    // Create ONE icon, but use the html string to inject the rotation style dynamically? 
+    // No, `html` is a string.
+    // Alternative: Use a unique class or style prop if we were re-creating it.
+    // BUT, we want to be efficient. 
+    // Let's NOT cache the rotation in the key, but return a new icon (cheap) or update the DOM element directly (complex in React-Leaflet without refs).
+    // React-Leaflet <Marker> can take a rotationAngle if we use a specific plugin, OR we just update the icon.
+    // Let's try returning a non-cached icon for rotation since it changes constantly, 
+    // OR cache buckets of 5 degrees. Buckets of 5 degrees = 72 entries. Acceptable.
+
+    const roundedBearing = Math.round(bearing / 5) * 5;
+    const key = `user-nav-${roundedBearing}`;
+
+    if (iconCache.has(key)) {
+        return iconCache.get(key)!;
+    }
+
+    const icon = new L.DivIcon({
+        className: 'user-nav-icon',
+        html: `<div class="relative w-12 h-12 flex items-center justify-center transition-transform duration-300 ease-linear willow-nav-arrow" style="transform: rotate(${roundedBearing}deg);">
+                 <div class="absolute inset-0 bg-blue-500/30 blur-xl rounded-full scale-0 opacity-0 animate-[pulse-fast_1s_ease-in-out_infinite]"></div>
+                 <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" style="filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.6));">
+                    <path d="M12 2L19 21L12 17L5 21L12 2Z" fill="white" stroke="#3b82f6" stroke-width="2" stroke-linejoin="round"/>
+                 </svg>
+               </div>`,
+        iconSize: [48, 48],
+        iconAnchor: [24, 24], // Center pivot
+    });
+
+    iconCache.set(key, icon);
+    return icon;
+};

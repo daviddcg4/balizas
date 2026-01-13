@@ -13,7 +13,10 @@ import {
   Search,
   Activity,
   Navigation as NavIcon,
-  Menu
+  Menu,
+  Check,
+  Minus,
+  Plus
 } from 'lucide-react';
 
 function App() {
@@ -28,9 +31,34 @@ function App() {
   const [showLogin, setShowLogin] = useState(false);
   const [showSidebar, setShowSidebar] = useState(false);
   const [user, setUser] = useState<any>(null);
+  const [radius, setRadius] = useState(100); // Default 100km
+  const [mapType, setMapType] = useState<string>('dark');
+  const [activeFilters, setActiveFilters] = useState<string[]>(['detenido']);
+  const [isSettingRadius, setIsSettingRadius] = useState(false);
 
   // Android Auto detection
   const { isAndroidAuto } = useAndroidAuto();
+
+  // Load Settings
+  useEffect(() => {
+    const savedTheme = localStorage.getItem('theme') as 'light' | 'dark';
+    const savedRadius = localStorage.getItem('radius');
+    const savedMapType = localStorage.getItem('mapType');
+    const savedFilters = localStorage.getItem('activeFilters');
+
+    if (savedTheme) setTheme(savedTheme);
+    if (savedRadius) setRadius(parseInt(savedRadius));
+    if (savedMapType) setMapType(savedMapType);
+    if (savedFilters) setActiveFilters(JSON.parse(savedFilters));
+  }, []);
+
+  // Save Settings
+  useEffect(() => {
+    localStorage.setItem('theme', theme);
+    localStorage.setItem('radius', radius.toString());
+    localStorage.setItem('mapType', mapType);
+    localStorage.setItem('activeFilters', JSON.stringify(activeFilters));
+  }, [theme, radius, mapType, activeFilters]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -74,7 +102,12 @@ function App() {
   }, [theme]);
 
   const toggleTheme = useCallback(() => {
-    setTheme(prev => prev === 'light' ? 'dark' : 'light');
+    setTheme(prev => {
+      const newTheme = prev === 'light' ? 'dark' : 'light';
+      // Auto-switch map type only if it matches standard themes
+      setMapType(current => (current === 'light' || current === 'dark') ? newTheme : current);
+      return newTheme;
+    });
   }, []);
 
   const handleLogout = useCallback(async () => {
@@ -125,15 +158,16 @@ function App() {
         user={user}
         onLogin={() => { setShowLogin(true); setShowSidebar(false); }}
         onLogout={handleLogout}
+        radius={radius}
+        onStartSetRadius={() => { setIsSettingRadius(true); setShowSidebar(false); }}
       />
 
       {/* Hamburger Menu Button */}
       <button
         onClick={() => setShowSidebar(true)}
-        className="fixed top-6 left-6 z-[2000] glass p-3.5 rounded-2xl border border-white/5 shadow-lg hover:scale-105 transition-all backdrop-blur-xl"
-        style={{ background: theme === 'dark' ? 'rgba(10, 10, 10, 0.85)' : 'rgba(255, 255, 255, 0.85)' }}
+        className="fixed top-12 left-6 z-[2000] p-3 rounded-full border border-white/10 shadow-lg hover:scale-105 transition-all backdrop-blur-xl bg-black/20 text-white"
       >
-        <Menu size={20} style={{ color: theme === 'dark' ? '#9ca3af' : '#6b7280' }} />
+        <Menu size={20} />
       </button>
 
       {/* PC Sidebar - Hidden in Android Auto mode */}
@@ -223,56 +257,76 @@ function App() {
         </div>
       )}
 
+      {/* Mobile Nav Search - Moved to Top next to Toggle */}
+      <div className="absolute top-12 left-24 right-6 md:hidden pointer-events-auto z-[2000] flex gap-2">
+        {/* Search Input */}
+        <div className="relative flex-1">
+          <form onSubmit={handleSearchDest}>
+            <input
+              type="text"
+              placeholder="¿A dónde quieres ir?"
+              value={destSearch}
+              onChange={(e) => setDestSearch(e.target.value)}
+              className="w-full h-11 bg-black/20 border border-white/10 rounded-full pl-4 pr-10 text-sm shadow-xl focus:outline-none focus:bg-black/40 backdrop-blur-xl transition-all placeholder:text-white/50 text-white"
+            />
+            <button type="submit" className="absolute right-3 top-1/2 -translate-y-1/2 text-white/70">
+              <NavIcon size={16} />
+            </button>
+          </form>
+        </div>
+
+        {/* Mini Status Pill (Active Incidents) */}
+        <div className="h-11 px-3 bg-black/20 border border-white/10 rounded-full flex items-center justify-center gap-2 backdrop-blur-xl shadow-xl">
+          <div className={`w-2 h-2 rounded-full ${activeCount > 0 ? 'bg-red-500 animate-pulse' : 'bg-green-500'}`}></div>
+          <span className="text-xs font-bold text-white tabular-nums">{activeCount}</span>
+          <button onClick={loadData} className="ml-1 text-white/70 active:rotate-180 transition-all">
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          </button>
+        </div>
+      </div>
+
       {/* Main Map Area */}
       <div className="flex-1 w-full h-full relative">
-        {/* Mobile Mini Stats Overlay */}
-        <div className="absolute top-4 left-20 right-4 z-[500] md:hidden">
-          <div className="glass px-4 py-3 rounded-2xl flex items-center justify-between border border-white/10 backdrop-blur-xl" style={{ background: theme === 'dark' ? 'rgba(10, 10, 10, 0.85)' : 'rgba(255, 255, 255, 0.85)' }}>
-            <div className="flex items-center gap-2">
-              <div className="p-1.5 bg-blue-600 rounded-lg">
-                <ShieldCheck className="text-white" size={16} />
-              </div>
-              <span className="text-[10px] font-black italic uppercase tracking-tighter" style={{ color: theme === 'dark' ? '#fff' : '#0f172a' }}>V16 LIVE TRACKER</span>
-            </div>
-            <div className="flex items-center gap-3">
-              <span className="flex items-center gap-1.5 text-[10px] text-red-500 font-bold">
-                <Activity size={10} /> {activeCount}
-              </span>
-              <button onClick={loadData} className="text-gray-500">
-                <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-              </button>
-            </div>
-          </div>
-        </div>
 
         <Map
           beacons={filteredBeacons}
           dgtIncidents={dgtIncidents}
           destination={destination}
           theme={theme}
-          isLoggedIn={!!user}
-          onRequestLogin={() => setShowLogin(true)}
+          radius={radius}
+          mapType={mapType}
+          setMapType={setMapType}
+          activeFilters={activeFilters}
+          setActiveFilters={setActiveFilters}
+          isSettingRadius={isSettingRadius}
         />
 
-        {/* Mobile Nav Search */}
-        <div className="absolute bottom-[80px] left-4 right-4 md:hidden pointer-events-auto z-[1000]">
-          <form onSubmit={handleSearchDest} className="relative">
-            <input
-              type="text"
-              placeholder="¿A dónde quieres ir?"
-              value={destSearch}
-              onChange={(e) => setDestSearch(e.target.value)}
-              className="w-full glass-deep border border-blue-500/30 rounded-2xl py-4 pl-4 pr-12 text-sm shadow-2xl focus:outline-none focus:border-blue-500"
-              style={{ background: 'var(--bg-primary)', color: 'var(--text-primary)' }}
-            />
-            <button type="submit" className="absolute right-4 top-1/2 -translate-y-1/2 text-blue-500">
-              <NavIcon size={22} />
-            </button>
-          </form>
-        </div>
+        {isSettingRadius && (
+          <div className="fixed bottom-6 left-6 right-6 z-[3000]">
+            <div className="glass p-5 rounded-[2rem] border border-white/10 backdrop-blur-2xl animate-in slide-in-from-bottom-20 flex flex-col gap-4 shadow-2xl relative overflow-hidden" style={{ background: theme === 'dark' ? 'rgba(15, 15, 15, 0.8)' : 'rgba(255, 255, 255, 0.8)' }}>
+              <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-blue-500/0 via-blue-500/50 to-blue-500/0"></div>
+
+              <div className="flex items-center justify-between px-2 pt-2">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 bg-blue-500/10 rounded-lg"><Activity size={16} className="text-blue-500" /></div>
+                  <span className="text-xs font-black uppercase tracking-widest text-blue-500/80">Radio de Alerta</span>
+                </div>
+                <span className="text-2xl font-black tabular-nums tracking-tighter" style={{ color: theme === 'dark' ? '#fff' : '#000' }}>{radius}<span className="text-sm font-bold text-gray-400 ml-1">km</span></span>
+              </div>
+
+              <div className="flex items-center gap-4 py-1">
+                <button onClick={() => setRadius(r => Math.max(10, r - 10))} className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center border border-white/5 active:scale-90 transition-all text-gray-400 hover:text-white"><Minus size={20} /></button>
+                <input type="range" min="10" max="500" step="10" value={radius} onChange={e => setRadius(parseInt(e.target.value))} className="flex-1 h-2 bg-gray-700/30 rounded-full appearance-none cursor-pointer accent-blue-500" />
+                <button onClick={() => setRadius(r => Math.min(500, r + 10))} className="w-10 h-10 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center border border-white/5 active:scale-90 transition-all text-gray-400 hover:text-white"><Plus size={20} /></button>
+              </div>
+
+              <button onClick={() => setIsSettingRadius(false)} className="w-full py-4 bg-blue-600 hover:bg-blue-500 rounded-xl font-black text-xs text-white uppercase tracking-widest transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-500/20 active:scale-[0.98]">
+                <Check size={18} /> Confirmar Ámbito
+              </button>
+            </div>
+          </div>
+        )}
       </div>
-
-
 
       {showLogin && (
         <Login onClose={() => setShowLogin(false)} onSuccess={() => setShowLogin(false)} />
