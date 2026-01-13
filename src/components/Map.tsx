@@ -2,8 +2,11 @@ import { useEffect, useState, useRef, useMemo, memo, useCallback } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap, Circle } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-routing-machine/dist/leaflet-routing-machine.css';
+import 'leaflet.markercluster/dist/MarkerCluster.css';
+import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import L from 'leaflet';
 import 'leaflet-routing-machine';
+import 'leaflet.markercluster';
 import type { Beacon } from '../services/api';
 import {
     MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Save, Zap, Filter, Play, StopCircle, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield,
@@ -542,38 +545,55 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, isLoggedIn, onReq
             )}
 
             {!isNavigating && (
-                <div className="absolute bottom-6 right-6 z-[2000] flex flex-col items-end gap-3">
+                <div className="absolute bottom-6 left-6 z-[2000] flex flex-col items-start gap-3">
                     {showFilters && (
-                        <div className="glass p-3 rounded-[28px] flex flex-col gap-2 border border-white/10 animate-in slide-in-from-right-4 duration-300 min-w-[200px]">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-blue-500 px-2 mb-1">Filtrar Incidencias</p>
+                        <div className="glass p-4 rounded-3xl flex flex-col gap-2 border border-white/5 animate-in slide-in-from-left-4 duration-300 min-w-[220px] shadow-xl" style={{ background: 'rgba(10, 10, 10, 0.85)' }}>
+                            <p className="text-[9px] font-bold uppercase tracking-wider text-gray-400 px-1 mb-1">Filtrar Incidencias</p>
                             {[
-                                { id: 'detenido', label: 'Balizas (Detenidos)', icon: Smartphone, color: 'text-red-500' },
-                                { id: 'accident', label: 'Accidentes', icon: Car, color: 'text-red-500' },
-                                { id: 'work', label: 'Obras', icon: Construction, color: 'text-amber-500' },
-                                { id: 'general', label: 'Otros', icon: AlertTriangle, color: 'text-orange-500' }
+                                { id: 'detenido', label: 'Balizas (Detenidos)', icon: Smartphone, color: 'text-red-400' },
+                                { id: 'accident', label: 'Accidentes', icon: Car, color: 'text-red-400' },
+                                { id: 'work', label: 'Obras', icon: Construction, color: 'text-amber-400' },
+                                { id: 'general', label: 'Otros', icon: AlertTriangle, color: 'text-orange-400' }
                             ].map(filter => (
                                 <button
                                     key={filter.id}
                                     onClick={() => setActiveFilters(prev => prev.includes(filter.id) ? prev.filter(f => f !== filter.id) : [...prev, filter.id])}
-                                    className={`flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${activeFilters.includes(filter.id) ? 'bg-white/10 border border-white/10' : 'opacity-40 hover:opacity-100'}`}
+                                    className={`flex items-center justify-between px-3 py-2 rounded-xl transition-all ${activeFilters.includes(filter.id) ? 'bg-white/5 border border-white/10' : 'opacity-50 hover:opacity-80 hover:bg-white/5'}`}
                                 >
-                                    <div className="flex items-center gap-3">
-                                        <filter.icon size={16} className={filter.color} />
-                                        <span className="text-[11px] font-black uppercase tracking-tight">{filter.label}</span>
+                                    <div className="flex items-center gap-2.5">
+                                        <filter.icon size={14} className={filter.color} />
+                                        <span className="text-[10px] font-medium tracking-tight text-gray-300">{filter.label}</span>
                                     </div>
-                                    <div className={`w-1.5 h-1.5 rounded-full ${activeFilters.includes(filter.id) ? 'bg-blue-500 shadow-[0_0_8px_#3b82f6]' : 'bg-gray-600'}`}></div>
+                                    <div className={`w-1.5 h-1.5 rounded-full transition-all ${activeFilters.includes(filter.id) ? 'bg-blue-400 shadow-[0_0_6px_#60a5fa]' : 'bg-gray-600'}`}></div>
                                 </button>
                             ))}
                         </div>
                     )}
-                    <button onClick={() => { setShowFilters(!showFilters); setShowMapSelector(false); }} className="glass p-4 rounded-3xl border border-white/10 shadow-2xl hover:scale-105 transition-all"><Filter size={22} className={showFilters ? 'text-blue-500' : 'text-gray-400'} /></button>
+                    <button
+                        onClick={() => { setShowFilters(!showFilters); setShowMapSelector(false); }}
+                        className="glass p-3.5 rounded-2xl border border-white/5 shadow-lg hover:scale-105 transition-all backdrop-blur-xl"
+                        style={{ background: 'rgba(10, 10, 10, 0.7)' }}
+                    >
+                        <Filter size={20} className={showFilters ? 'text-blue-400' : 'text-gray-400'} />
+                    </button>
+                </div>
+            )}
+
+            {!isNavigating && (
+                <div className="absolute bottom-6 right-6 z-[2000] flex flex-col items-end gap-3">
 
                     {showMapSelector && (
-                        <div className="glass p-2 rounded-2xl flex flex-col gap-1 border border-white/10 animate-in slide-in-from-right-4 duration-300">
-                            {Object.keys(TILE_LAYERS).map(type => <button key={type} onClick={() => { setMapType(type as any); setShowMapSelector(false); }} className={`px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest ${mapType === type ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-white/10'}`}>{type}</button>)}
+                        <div className="glass p-3 rounded-2xl flex flex-col gap-1.5 border border-white/5 animate-in slide-in-from-right-4 duration-300 shadow-xl" style={{ background: 'rgba(10, 10, 10, 0.85)' }}>
+                            {Object.keys(TILE_LAYERS).map(type => <button key={type} onClick={() => { setMapType(type as any); setShowMapSelector(false); }} className={`px-4 py-2 rounded-xl text-[9px] font-medium uppercase tracking-wide transition-all ${mapType === type ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30' : 'text-gray-400 hover:bg-white/5 hover:text-gray-300'}`}>{type}</button>)}
                         </div>
                     )}
-                    <button onClick={() => { setShowMapSelector(!showMapSelector); setShowFilters(false); }} className="glass p-4 rounded-3xl border border-white/10 shadow-2xl hover:scale-105 transition-all"><Layers size={22} className={showMapSelector ? 'text-blue-500' : 'text-gray-400'} /></button>
+                    <button
+                        onClick={() => { setShowMapSelector(!showMapSelector); setShowFilters(false); }}
+                        className="glass p-3.5 rounded-2xl border border-white/5 shadow-lg hover:scale-105 transition-all backdrop-blur-xl"
+                        style={{ background: 'rgba(10, 10, 10, 0.7)' }}
+                    >
+                        <Layers size={20} className={showMapSelector ? 'text-blue-400' : 'text-gray-400'} />
+                    </button>
                 </div>
             )}
 

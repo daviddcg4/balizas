@@ -79,7 +79,9 @@ body {
 
 /* Simplified glass on mobile */
 @media (max-width: 768px) {
-  .glass, .glass-deep {
+
+  .glass,
+  .glass-deep {
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
   }
@@ -126,12 +128,12 @@ body {
   .animate-fade-in {
     animation-duration: 0.3s;
   }
-  
+
   /* Reduce animation complexity on mobile */
   .animate-ping {
     animation: none !important;
   }
-  
+
   .animate-pulse {
     animation-duration: 3s !important;
   }
@@ -151,6 +153,56 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-button, a {
+button,
+a {
   touch-action: manipulation;
+}
+
+/* Marker Clustering Styles */
+.marker-cluster-small {
+  background-color: rgba(59, 130, 246, 0.6);
+}
+
+.marker-cluster-small div {
+  background-color: rgba(59, 130, 246, 0.8);
+}
+
+.marker-cluster-medium {
+  background-color: rgba(251, 146, 60, 0.6);
+}
+
+.marker-cluster-medium div {
+  background-color: rgba(251, 146, 60, 0.8);
+}
+
+.marker-cluster-large {
+  background-color: rgba(239, 68, 68, 0.6);
+}
+
+.marker-cluster-large div {
+  background-color: rgba(239, 68, 68, 0.8);
+}
+
+.marker-cluster {
+  background-clip: padding-box;
+  border-radius: 50%;
+}
+
+.marker-cluster div {
+  width: 30px;
+  height: 30px;
+  margin-left: 5px;
+  margin-top: 5px;
+  text-align: center;
+  border-radius: 50%;
+  font: 12px "Outfit", "Helvetica Neue", Arial, Helvetica, sans-serif;
+  font-weight: bold;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.marker-cluster span {
+  line-height: 30px;
 }
