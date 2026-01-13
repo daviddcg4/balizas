@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BalizasApp</string>
+    <string name="title_activity_main">BalizasApp</string>
+    <string name="package_name">com.balizas.app</string>
+    <string name="custom_url_scheme">com.balizas.app</string>
+</resources>

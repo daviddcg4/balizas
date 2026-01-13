@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo } from 'react';
+import { useEffect, useState, useRef, useMemo, memo, useCallback } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap, Circle } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-routing-machine/dist/leaflet-routing-machine.css';
@@ -7,10 +7,11 @@ import 'leaflet-routing-machine';
 import type { Beacon } from '../services/api';
 import {
     MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Save, Zap, Filter, Play, StopCircle, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield,
-    Construction, Car, Info
+    Construction, Car
 } from 'lucide-react';
 import { type DgtIncident } from '../services/dgtService';
-import { renderToString } from 'react-dom/server';
+import { getBeaconIcon, getIncidentIcon, getUserIcon, getDestIcon } from '../utils/iconCache';
+import { useVisibleMarkers } from '../hooks/useVisibleMarkers';
 
 // Fix for default marker icons in Leaflet + Vite
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
@@ -23,88 +24,6 @@ L.Icon.Default.mergeOptions({
     iconRetinaUrl: markerIcon2x,
     shadowUrl: markerShadow,
 });
-
-const createBeaconIcon = (isActive: boolean) => {
-    const iconHtml = renderToString(
-        isActive
-            ? <div className="relative flex items-center justify-center">
-                <div className="absolute inset-0 bg-red-500 rounded-full animate-ping opacity-20 scale-[1.8]"></div>
-                <div className="absolute inset-0 bg-red-600/30 rounded-full blur-md opacity-30"></div>
-                <div className="relative bg-red-600 p-2.5 rounded-full border-2 border-white/80 shadow-[0_0_15px_rgba(220,38,38,0.5)] flex items-center justify-center transform hover:scale-110 transition-transform">
-                    <AlertTriangle size={18} className="text-white fill-white/10" />
-                </div>
-            </div>
-            : <div className="relative flex items-center justify-center">
-                <div className="relative bg-slate-700 p-2 rounded-full border-2 border-white/40 shadow-xl flex items-center justify-center opacity-80 grayscale-[0.5] hover:grayscale-0 hover:scale-110 transition-all">
-                    <Zap size={14} className="text-white/60" />
-                </div>
-            </div>
-    );
-
-    return new L.DivIcon({
-        className: 'custom-beacon-icon',
-        html: iconHtml,
-        iconSize: isActive ? [40, 40] : [30, 30],
-        iconAnchor: isActive ? [20, 20] : [15, 15],
-    });
-};
-
-const userIcon = new L.DivIcon({
-    className: 'user-location-icon',
-    html: `<div class="relative w-6 h-6"><div class="absolute inset-0 bg-blue-500 rounded-full animate-pulse blur-sm opacity-60"></div><div class="relative bg-blue-600 w-6 h-6 rounded-full border-2 border-white shadow-2xl flex items-center justify-center"><div class="w-2 h-2 bg-white rounded-full"></div></div></div>`,
-    iconSize: [24, 24],
-    iconAnchor: [12, 12],
-});
-
-const destIcon = new L.DivIcon({
-    className: 'destination-icon',
-    html: `<div class="relative w-8 h-8"><div class="absolute inset-0 bg-emerald-500 rounded-full animate-ping opacity-40"></div><div class="relative bg-emerald-600 w-8 h-8 rounded-full border-2 border-white shadow-[0_0_20px_rgba(16,185,129,0.5)] flex items-center justify-center"><div class="w-2.5 h-2.5 bg-white rounded-full"></div></div></div>`,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
-});
-
-const createIncidentIcon = (cause: string, severity: string) => {
-    const isHigh = severity.toLowerCase() === 'high' || severity.toLowerCase() === 'blocking';
-    const isStoppedVehicle = cause.toLowerCase().includes('detenido') ||
-        cause.toLowerCase().includes('avería') ||
-        cause.toLowerCase().includes('breakdown') ||
-        cause.toLowerCase().includes('vehicle');
-
-    if (isStoppedVehicle) {
-        return createBeaconIcon(true);
-    }
-
-    let IconComponent = AlertTriangle;
-    let color = 'bg-orange-500';
-
-    const causeLower = cause.toLowerCase();
-    if (causeLower.includes('work') || causeLower.includes('maintenance')) {
-        IconComponent = Construction;
-        color = 'bg-amber-600';
-    } else if (causeLower.includes('accident') || causeLower.includes('collision')) {
-        IconComponent = Car;
-        color = 'bg-red-600';
-    } else if (causeLower.includes('info')) {
-        IconComponent = Info;
-        color = 'bg-blue-400';
-    }
-
-    const iconHtml = renderToString(
-        <div className="relative flex items-center justify-center">
-            {isHigh && <div className="absolute inset-0 bg-red-500 rounded-full animate-ping opacity-20 scale-[1.6]"></div>}
-            <div className={`relative ${color} p-2 rounded-xl border-2 border-white/80 shadow-lg flex items-center justify-center transform hover:scale-110 transition-transform`}>
-                <IconComponent size={16} className="text-white" />
-            </div>
-        </div>
-    );
-
-    return new L.DivIcon({
-        className: 'custom-incident-icon',
-        html: iconHtml,
-        iconSize: [32, 32],
-        iconAnchor: [16, 16],
-    });
-};
 
 interface MapProps {
     beacons: Beacon[];
@@ -175,7 +94,7 @@ const calculateWaypoints = (start: L.LatLng, end: L.LatLng, avoids: L.LatLng[]) 
     return waypoints;
 };
 
-const UserLocationMarker = ({ setStartPos, follow }: { setStartPos: (pos: L.LatLng) => void, follow: boolean }) => {
+const UserLocationMarker = memo(({ setStartPos, follow }: { setStartPos: (pos: L.LatLng) => void, follow: boolean }) => {
     const map = useMap();
     const [position, setPosition] = useState<L.LatLng | null>(null);
 
@@ -188,12 +107,13 @@ const UserLocationMarker = ({ setStartPos, follow }: { setStartPos: (pos: L.LatL
         map.locate({ watch: true, enableHighAccuracy: true });
         map.on("locationfound", onLocationFound);
         return () => { map.stopLocate(); map.off("locationfound", onLocationFound); };
-    }, [map, follow]);
+    }, [map, follow, setStartPos]);
 
-    return position ? <Marker position={position} icon={userIcon}><Popup className="custom-popup">Tu ubicación</Popup></Marker> : null;
-};
+    const userIconCached = useMemo(() => getUserIcon(), []);
+    return position ? <Marker position={position} icon={userIconCached}><Popup className="custom-popup">Tu ubicación</Popup></Marker> : null;
+});
 
-const RoutingControl = ({ start, end, avoids, beacons, dgtIncidents, onRoutesFound, selectedRouteIndex, onRouteSelected }: any) => {
+const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRoutesFound, selectedRouteIndex, onRouteSelected }: any) => {
     const map = useMap();
     const routingControlRef = useRef<any>(null);
 
@@ -267,7 +187,7 @@ const RoutingControl = ({ start, end, avoids, beacons, dgtIncidents, onRoutesFou
 
         routingControlRef.current = control;
         return () => { if (routingControlRef.current) map.removeControl(routingControlRef.current); };
-    }, [map, start, end, avoids.length, beacons, dgtIncidents]);
+    }, [map, start, end, avoids.length, beacons, dgtIncidents, onRoutesFound, onRouteSelected]);
 
     useEffect(() => {
         if (routingControlRef.current) {
@@ -281,18 +201,17 @@ const RoutingControl = ({ start, end, avoids, beacons, dgtIncidents, onRoutesFou
     }, [selectedRouteIndex]);
 
     return null;
-};
+});
 
-const MapEvents = ({ setMap }: { setMap: (map: L.Map) => void }) => {
+const MapEvents = memo(({ setMap }: { setMap: (map: L.Map) => void }) => {
     const map = useMap();
     useEffect(() => {
         setMap(map);
     }, [map, setMap]);
     return null;
-};
+});
 
-const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestLogin }: MapProps) => {
-    console.log("Map rendering with:", { beaconsCount: beacons.length, incidentsCount: dgtIncidents.length });
+const Map = memo(({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestLogin }: MapProps) => {
     const [startPos, setStartPos] = useState<L.LatLng | null>(null);
     const [endPos, setEndPos] = useState<L.LatLng | null>(null);
     const [avoidPoints, setAvoidPoints] = useState<L.LatLng[]>([]);
@@ -307,11 +226,15 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
     const [showRisksForRoute, setShowRisksForRoute] = useState<number | null>(null);
     const mapRef = useRef<L.Map | null>(null);
 
-    const focusOnPoint = (lat: number, lon: number) => {
+    // Marker virtualization - only render visible markers
+    const visibleBeacons = useVisibleMarkers(beacons, mapRef.current, beacons.length > 50);
+    const visibleIncidents = useVisibleMarkers(dgtIncidents, mapRef.current, dgtIncidents.length > 50);
+
+    const focusOnPoint = useCallback((lat: number, lon: number) => {
         if (mapRef.current) {
             mapRef.current.flyTo([lat, lon], 14, { animate: true, duration: 1.5 });
         }
-    };
+    }, []);
 
     const getIncidentCategory = (cause: string): string => {
         const c = cause.toLowerCase();
@@ -336,14 +259,14 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
         }
     }, [destination]);
 
-    const handleToggleAvoid = (beacon: Beacon) => {
+    const handleToggleAvoid = useCallback((beacon: Beacon) => {
         const latlng = L.latLng(beacon.lat, beacon.lon);
         setAvoidPoints(prev => {
             const exists = prev.find(p => p.lat === latlng.lat && p.lng === latlng.lng);
             if (exists) return prev.filter(p => p.lat !== latlng.lat || p.lng !== latlng.lng);
             return [...prev, latlng];
         });
-    };
+    }, []);
 
     const handleAutoAvoid = () => {
         if (!currentRoute) return;
@@ -390,7 +313,7 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
                 <MapEvents setMap={(map) => { mapRef.current = map; }} />
                 <TileLayer url={TILE_LAYERS[mapType]} attribution="&copy; OpenStreetMap" />
                 <UserLocationMarker setStartPos={setStartPos} follow={isNavigating} />
-                {endPos && <Marker position={endPos} icon={destIcon}><Popup className="custom-popup">Destino</Popup></Marker>}
+                {endPos && <Marker position={endPos} icon={getDestIcon()}><Popup className="custom-popup">Destino</Popup></Marker>}
 
                 {avoidPoints.map((pos, idx) => (
                     <Circle
@@ -418,12 +341,14 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
                     onRouteSelected={(idx: number) => setSelectedRouteIndex(idx)}
                 />
 
-                {filteredIncidents.map((incident: DgtIncident) => {
+                {visibleIncidents.filter(inc =>
+                    activeFilters.includes(getIncidentCategory(inc.cause))
+                ).map((incident: DgtIncident) => {
                     const isAvoiding = avoidPoints.some(p => p.lat === incident.lat && p.lng === incident.lon);
                     const isStoppedVehicle = getIncidentCategory(incident.cause) === 'detenido';
 
                     return (
-                        <Marker key={incident.id} position={[incident.lat, incident.lon]} icon={createIncidentIcon(incident.cause, incident.severity)}>
+                        <Marker key={incident.id} position={[incident.lat, incident.lon]} icon={getIncidentIcon(incident.cause, incident.severity)}>
                             <Popup className="custom-popup">
                                 <div className="p-3 min-w-[220px]" style={{ color: 'var(--text-primary)' }}>
                                     <div className="flex justify-between mb-2">
@@ -455,10 +380,10 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
                     );
                 })}
 
-                {beacons.map(beacon => {
+                {visibleBeacons.map(beacon => {
                     const isAvoiding = avoidPoints.some(p => p.lat === beacon.lat && p.lng === beacon.lon);
                     return (
-                        <Marker key={beacon.id} position={[beacon.lat, beacon.lon]} icon={createBeaconIcon(beacon.active)}>
+                        <Marker key={beacon.id} position={[beacon.lat, beacon.lon]} icon={getBeaconIcon(beacon.active)}>
                             <Popup className="custom-popup">
                                 <div className="p-3 min-w-[200px]" style={{ color: 'var(--text-primary)' }}>
                                     <div className="flex justify-between mb-3"><h3 className="font-black text-sm uppercase"><MapPin size={14} className="inline mr-1" />{beacon.road}</h3>{beacon.active && <span className="bg-red-500/20 text-red-400 text-[9px] px-2 py-0.5 rounded-full animate-pulse border border-red-500/30">VIVO</span>}</div>
@@ -661,6 +586,6 @@ const Map = ({ beacons, dgtIncidents, destination, theme, isLoggedIn, onRequestL
             `}</style>
         </div>
     );
-};
+});
 
 export default Map;

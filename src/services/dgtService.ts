@@ -13,7 +13,9 @@ export interface DgtIncident {
     startTime: string;
 }
 
-const DGT_URL = "/dgt-api/datex2/v3/dgt/SituationPublication/datex2_v36.xml";
+const DGT_URL = import.meta.env.DEV
+    ? "/dgt-api/datex2/v3/dgt/SituationPublication/datex2_v36.xml"
+    : "https://nap.dgt.es/datex2/v3/dgt/SituationPublication/datex2_v36.xml";
 
 export const fetchDgtIncidents = async (): Promise<DgtIncident[]> => {
     console.log("Fetching DGT incidents...");

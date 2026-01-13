@@ -16,7 +16,12 @@ export interface Beacon {
 
 export const fetchBeacons = async (): Promise<Beacon[]> => {
     try {
-        const response = await fetch('/api/v16', {
+        // Use proxy in development (localhost), absolute URL in production (Android/Web)
+        const url = import.meta.env.DEV
+            ? '/api/v16'
+            : 'https://v16-worker.v16.workers.dev/v16';
+
+        const response = await fetch(url, {
             cache: 'no-cache'
         });
 

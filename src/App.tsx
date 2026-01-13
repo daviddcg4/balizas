@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useCallback } from 'react';
 import { fetchBeacons } from './services/api';
 import type { Beacon } from './services/api';
 import { fetchDgtIncidents, type DgtIncident } from './services/dgtService';
@@ -32,7 +32,7 @@ function App() {
   const [showLogin, setShowLogin] = useState(false);
   const [user, setUser] = useState<any>(null);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [beaconsData, dgtData] = await Promise.all([
@@ -47,11 +47,12 @@ function App() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadData();
-    const interval = setInterval(loadData, 60000 * 5);
+    // Increased from 5 to 10 minutes to reduce load on Android
+    const interval = setInterval(loadData, 60000 * 10);
 
     // Auth Listener
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -66,19 +67,19 @@ function App() {
       clearInterval(interval);
       subscription.unsubscribe();
     };
-  }, []);
+  }, [loadData]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
-  const toggleTheme = () => {
+  const toggleTheme = useCallback(() => {
     setTheme(prev => prev === 'light' ? 'dark' : 'light');
-  };
+  }, []);
 
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
     await supabase.auth.signOut();
-  };
+  }, []);
 
   const filteredBeacons = useMemo(() => {
     return beacons.filter(b =>
