@@ -15,6 +15,10 @@ import {
 import { type DgtIncident } from '../../services/dgtService';
 import { getBeaconIcon, getIncidentIcon, getUserIcon, getDestIcon, getUserNavigationIcon } from '../../utils/iconCache';
 import { useVisibleMarkers } from '../../hooks/useVisibleMarkers';
+import { useRouteMonitoring } from '../../hooks/useRouteMonitoring';
+import ConflictZonePreview from '../../components/map/ConflictZonePreview';
+import RouteIncidentAlert from '../../components/map/RouteIncidentAlert';
+import { useAppData } from '../../contexts/AppDataContext';
 
 // Fix for default marker icons in Leaflet + Vite
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
@@ -55,10 +59,11 @@ const calculateWaypoints = (start: L.LatLng, end: L.LatLng, avoids: L.LatLng[]) 
         const clusters: L.LatLng[][] = [];
         const sortedAvoids = [...avoids].sort((a, b) => start.distanceTo(a) - start.distanceTo(b));
 
+        // Clustering con distancia reducida para mejor agrupación
         sortedAvoids.forEach(point => {
             let found = false;
             for (const cluster of clusters) {
-                if (cluster.some(p => p.distanceTo(point) < 3000)) {
+                if (cluster.some(p => p.distanceTo(point) < 2000)) {
                     cluster.push(point);
                     found = true;
                     break;
@@ -67,7 +72,16 @@ const calculateWaypoints = (start: L.LatLng, end: L.LatLng, avoids: L.LatLng[]) 
             if (!found) clusters.push([point]);
         });
 
-        clusters.forEach(cluster => {
+        // Ordenar clusters por tamaño (priorizar los más grandes)
+        clusters.sort((a, b) => b.length - a.length);
+
+        // Procesar clusters con límite máximo de waypoints
+        const MAX_WAYPOINTS = 5;
+        let waypointsAdded = 0;
+
+        for (const cluster of clusters) {
+            if (waypointsAdded >= MAX_WAYPOINTS) break;
+
             const lat = cluster.reduce((sum, p) => sum + p.lat, 0) / cluster.length;
             const lng = cluster.reduce((sum, p) => sum + p.lng, 0) / cluster.length;
             const centroid = L.latLng(lat, lng);
@@ -75,16 +89,19 @@ const calculateWaypoints = (start: L.LatLng, end: L.LatLng, avoids: L.LatLng[]) 
             const distToStart = start.distanceTo(centroid);
             const distToEnd = end.distanceTo(centroid);
 
-            if (distToStart > 3000 && distToEnd > 3000) {
+            // Ignorar obstáculos muy cerca del inicio o destino (inevitables)
+            if (distToStart > 1000 && distToEnd > 1000) {
                 const angle = Math.atan2(end.lat - start.lat, end.lng - start.lng);
-                const offsetDistance = 0.015 + (cluster.length * 0.005);
+                // Offset reducido para desvíos más sutiles
+                const offsetDistance = 0.008 + (cluster.length * 0.003);
 
                 waypoints.push(L.latLng(
                     centroid.lat + Math.cos(angle + Math.PI / 2) * offsetDistance,
                     centroid.lng + Math.sin(angle + Math.PI / 2) * offsetDistance
                 ));
+                waypointsAdded++;
             }
-        });
+        }
     }
     waypoints.push(end);
     return waypoints;
@@ -310,10 +327,18 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
     const [showMapSelector, setShowMapSelector] = useState(false);
     const [showFilters, setShowFilters] = useState(false);
 
-    // activeFilters and mapType are now props
+    // Conflict zone preview states
+    const [showConflictPreview, setShowConflictPreview] = useState(false);
+    const [selectedObstacles, setSelectedObstacles] = useState<Set<string>>(new Set());
+
+    // Route incident alert states
+    const [newIncidentAlert, setNewIncidentAlert] = useState<DgtIncident | null>(null);
 
     const [isNavigating, setIsNavigating] = useState(false);
     const mapRef = useRef<L.Map | null>(null);
+
+    // Get AppData context for dynamic update interval
+    const { setUpdateInterval } = useAppData();
 
     // Filter by Radius + Virtualization
     const nearbyBeacons = useMemo(() => {
@@ -367,9 +392,106 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
     // Lock route origin when location is available and we have a destination
     useEffect(() => {
         if (destination && startPos && !routeStartPos) {
-            setRouteStartPos(startPos);
+            // Show conflict preview before calculating route
+            setShowConflictPreview(true);
         }
     }, [destination, startPos, routeStartPos]);
+
+    // Dynamic update interval based on navigation state
+    useEffect(() => {
+        if (isNavigating) {
+            setUpdateInterval(1); // 1 minute during navigation
+        } else {
+            setUpdateInterval(10); // 10 minutes when not navigating
+        }
+    }, [isNavigating, setUpdateInterval]);
+
+    // Route monitoring hook for real-time incident detection
+    const { markIncidentAsKnown } = useRouteMonitoring({
+        isNavigating,
+        currentRoute: availableRoutes[selectedRouteIndex] || null,
+        allIncidents: dgtIncidents,
+        onNewIncidentDetected: (incident) => {
+            setNewIncidentAlert(incident);
+        }
+    });
+
+    // Conflict zone preview handlers
+    const handleToggleObstacle = useCallback((id: string) => {
+        setSelectedObstacles(prev => {
+            const newSet = new Set(prev);
+            if (newSet.has(id)) {
+                newSet.delete(id);
+            } else {
+                newSet.add(id);
+            }
+            return newSet;
+        });
+    }, []);
+
+    const handleSelectAllObstacles = useCallback(() => {
+        // Auto-select only high priority obstacles
+        const highPriority = new Set<string>();
+
+        beacons.filter(b => b.active).forEach(b => {
+            highPriority.add(`beacon-${b.id}`);
+        });
+
+        dgtIncidents.forEach(inc => {
+            const isV16 = getIncidentCategory(inc.cause) === 'detenido';
+            const isHighSeverity = inc.severity === 'high' || inc.severity === 'blocking';
+            if (isV16 || isHighSeverity) {
+                highPriority.add(`incident-${inc.id}`);
+            }
+        });
+
+        setSelectedObstacles(highPriority);
+    }, [beacons, dgtIncidents]);
+
+    const handleSelectNoneObstacles = useCallback(() => {
+        setSelectedObstacles(new Set());
+    }, []);
+
+    const handleCalculateRouteFromPreview = useCallback(() => {
+        // Convert selected obstacles to avoid points
+        const avoidLatlngs: L.LatLng[] = [];
+
+        selectedObstacles.forEach(id => {
+            if (id.startsWith('beacon-')) {
+                const beaconId = id.replace('beacon-', '');
+                const beacon = beacons.find(b => b.id === beaconId);
+                if (beacon) avoidLatlngs.push(L.latLng(beacon.lat, beacon.lon));
+            } else if (id.startsWith('incident-')) {
+                const incidentId = id.replace('incident-', '');
+                const incident = dgtIncidents.find(inc => inc.id === incidentId);
+                if (incident) avoidLatlngs.push(L.latLng(incident.lat, incident.lon));
+            }
+        });
+
+        setAvoidPoints(avoidLatlngs);
+        setShowConflictPreview(false);
+
+        // Set route start position to trigger route calculation
+        if (startPos) {
+            setRouteStartPos(startPos);
+        }
+    }, [selectedObstacles, beacons, dgtIncidents, startPos]);
+
+    // Incident alert handlers
+    const handleContinueRoute = useCallback(() => {
+        if (newIncidentAlert) {
+            markIncidentAsKnown(newIncidentAlert.id);
+            setNewIncidentAlert(null);
+        }
+    }, [newIncidentAlert, markIncidentAsKnown]);
+
+    const handleRecalculateRoute = useCallback(() => {
+        if (newIncidentAlert) {
+            markIncidentAsKnown(newIncidentAlert.id);
+            setAvoidPoints(prev => [...prev, L.latLng(newIncidentAlert.lat, newIncidentAlert.lon)]);
+            setNewIncidentAlert(null);
+        }
+    }, [newIncidentAlert, markIncidentAsKnown]);
 
     const handleToggleAvoid = useCallback((beacon: Beacon) => {
         const latlng = L.latLng(beacon.lat, beacon.lon);
@@ -383,16 +505,21 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
     const handleAutoAvoid = () => {
         if (!currentRoute) return;
 
-        const highPriorityRisks = [
-            ...currentRoute.nearBeacons,
-            ...currentRoute.nearIncidents.filter(inc => inc.severity === 'high' || inc.severity === 'blocking' || getIncidentCategory(inc.cause) === 'detenido')
-        ].slice(0, 4);
+        // Priorizar: V16 (detenidos) > Alta severidad > Balizas activas
+        const v16Incidents = currentRoute.nearIncidents.filter(inc => getIncidentCategory(inc.cause) === 'detenido');
+        const highSeverityIncidents = currentRoute.nearIncidents.filter(inc => inc.severity === 'high' || inc.severity === 'blocking');
+        const activeBeacons = currentRoute.nearBeacons.filter(b => b.active);
 
-        if (highPriorityRisks.length > 0) {
-            setAvoidPoints(highPriorityRisks.map(r => L.latLng(r.lat, r.lon)));
-        } else if (endPos) {
-            const riskyBeacons = beacons.filter(b => b.active && L.latLng(b.lat, b.lon).distanceTo(endPos) < 10000).slice(0, 2);
-            setAvoidPoints(riskyBeacons.map(b => L.latLng(b.lat, b.lon)));
+        const prioritizedRisks = [
+            ...v16Incidents.map(inc => ({ lat: inc.lat, lon: inc.lon, priority: 3 })),
+            ...highSeverityIncidents.map(inc => ({ lat: inc.lat, lon: inc.lon, priority: 2 })),
+            ...activeBeacons.map(b => ({ lat: b.lat, lon: b.lon, priority: 1 }))
+        ]
+            .sort((a, b) => b.priority - a.priority)
+            .slice(0, 3); // Máximo 3 puntos de evitación
+
+        if (prioritizedRisks.length > 0) {
+            setAvoidPoints(prioritizedRisks.map(r => L.latLng(r.lat, r.lon)));
         }
     };
 
@@ -740,6 +867,35 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
                 }
                 .animate-pulse-slow { animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
             `}</style>
+
+            {/* Conflict Zone Preview */}
+            {showConflictPreview && startPos && endPos && (
+                <ConflictZonePreview
+                    startPos={startPos}
+                    endPos={endPos}
+                    allBeacons={beacons}
+                    allIncidents={dgtIncidents}
+                    selectedObstacles={selectedObstacles}
+                    onToggleObstacle={handleToggleObstacle}
+                    onSelectAll={handleSelectAllObstacles}
+                    onSelectNone={handleSelectNoneObstacles}
+                    onCalculateRoute={handleCalculateRouteFromPreview}
+                    isAndroidAuto={isAndroidAuto}
+                    theme={theme}
+                />
+            )}
+
+            {/* Route Incident Alert */}
+            {newIncidentAlert && startPos && (
+                <RouteIncidentAlert
+                    incident={newIncidentAlert}
+                    distanceToIncident={startPos.distanceTo(L.latLng(newIncidentAlert.lat, newIncidentAlert.lon))}
+                    onContinue={handleContinueRoute}
+                    onRecalculate={handleRecalculateRoute}
+                    isAndroidAuto={isAndroidAuto}
+                    theme={theme}
+                />
+            )}
         </div>
     );
 }, (prev, next) => {

@@ -8,6 +8,7 @@ interface AppDataContextType {
     loading: boolean;
     lastUpdate: Date;
     refreshData: () => Promise<void>;
+    setUpdateInterval: (minutes: number) => void;
 }
 
 const AppDataContext = createContext<AppDataContextType | undefined>(undefined);
@@ -17,6 +18,7 @@ export const AppDataProvider = ({ children }: { children: ReactNode }) => {
     const [dgtIncidents, setDgtIncidents] = useState<DgtIncident[]>([]);
     const [loading, setLoading] = useState(true);
     const [lastUpdate, setLastUpdate] = useState<Date>(new Date());
+    const [updateIntervalMinutes, setUpdateIntervalMinutes] = useState(10);
 
     const loadData = useCallback(async () => {
         setLoading(true);
@@ -37,13 +39,13 @@ export const AppDataProvider = ({ children }: { children: ReactNode }) => {
 
     useEffect(() => {
         loadData();
-        // Refresh every 10 minutes
-        const interval = setInterval(loadData, 60000 * 10);
+        // Intervalo dinámico basado en updateIntervalMinutes
+        const interval = setInterval(loadData, updateIntervalMinutes * 60000);
         return () => clearInterval(interval);
-    }, [loadData]);
+    }, [loadData, updateIntervalMinutes]);
 
     return (
-        <AppDataContext.Provider value={{ beacons, dgtIncidents, loading, lastUpdate, refreshData: loadData }}>
+        <AppDataContext.Provider value={{ beacons, dgtIncidents, loading, lastUpdate, refreshData: loadData, setUpdateInterval: setUpdateIntervalMinutes }}>
             {children}
         </AppDataContext.Provider>
     );
