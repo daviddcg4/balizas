@@ -10,7 +10,7 @@ import 'leaflet.markercluster';
 import type { Beacon } from '../../services/api';
 import {
     MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Filter, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield,
-    Construction, Car, X
+    Construction, Car, X, SlidersHorizontal
 } from 'lucide-react';
 import { type DgtIncident } from '../../services/dgtService';
 import { getBeaconIcon, getIncidentIcon, getUserIcon, getDestIcon, getUserNavigationIcon } from '../../utils/iconCache';
@@ -28,12 +28,7 @@ L.Icon.Default.mergeOptions({
     shadowUrl: markerShadow,
 });
 
-interface MapProps {
-    beacons: Beacon[];
-    dgtIncidents: DgtIncident[];
-    destination: [number, number] | null;
-    theme: 'light' | 'dark';
-}
+// Removed duplicate MapProps interface from here
 
 interface RouteInfo {
     index: number;
@@ -153,7 +148,7 @@ const UserLocationMarker = memo(({ setStartPos, follow, isNavigating }: { setSta
     return position ? <Marker position={position} icon={icon} zIndexOffset={1000}><Popup className="custom-popup">Tu ubicación</Popup></Marker> : null;
 });
 
-const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRoutesFound, selectedRouteIndex, onRouteSelected }: any) => {
+const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRoutesFound, selectedRouteIndex, onRouteSelected, routePrefs }: any) => {
     const map = useMap();
     const routingControlRef = useRef<any>(null);
     const dataRef = useRef({ beacons, dgtIncidents });
@@ -197,7 +192,14 @@ const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRout
             router: (L as any).Routing.osrmv1({
                 serviceUrl: 'https://router.project-osrm.org/route/v1',
                 useHints: false,
-                profile: 'driving'
+                profile: 'driving',
+                routingOptions: {
+                    exclude: [
+                        !routePrefs.tolls ? 'toll' : '',
+                        !routePrefs.highways ? 'motorway' : '',
+                        !routePrefs.ferries ? 'ferry' : ''
+                    ].filter(Boolean).join(',')
+                }
             })
         }).addTo(map);
 
@@ -248,7 +250,7 @@ const RoutingControl = memo(({ start, end, avoids, beacons, dgtIncidents, onRout
 
         routingControlRef.current = control;
         return () => { if (routingControlRef.current) map.removeControl(routingControlRef.current); };
-    }, [map, start, end, avoids.length]); // Intentionally reduced deps to avoid re-runs
+    }, [map, start, end, avoids.length, routePrefs]); // re-route on pref change
 
     useEffect(() => {
         if (routingControlRef.current) {
@@ -293,9 +295,12 @@ interface MapProps {
     activeFilters: string[];
     setActiveFilters: Dispatch<SetStateAction<string[]>>;
     isSettingRadius: boolean;
+    routePrefs: { tolls: boolean; highways: boolean; unpaved: boolean; ferries: boolean };
+    onOpenSettings: () => void;
+    isAndroidAuto: boolean;
 }
 
-const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, setMapType, activeFilters, setActiveFilters, isSettingRadius }: MapProps) => {
+const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, setMapType, activeFilters, setActiveFilters, isSettingRadius, routePrefs, onOpenSettings, isAndroidAuto }: MapProps) => {
     const [routeStartPos, setRouteStartPos] = useState<L.LatLng | null>(null);
     const [startPos, setStartPos] = useState<L.LatLng | null>(null);
     const [endPos, setEndPos] = useState<L.LatLng | null>(null);
@@ -419,16 +424,19 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
                     />
                 ))}
 
-                <RoutingControl
-                    start={routeStartPos}
-                    end={endPos}
-                    avoids={avoidPoints}
-                    beacons={beacons}
-                    dgtIncidents={filteredIncidents}
-                    onRoutesFound={setAvailableRoutes}
-                    selectedRouteIndex={selectedRouteIndex}
-                    onRouteSelected={(idx: number) => setSelectedRouteIndex(idx)}
-                />
+                {routeStartPos && endPos && (
+                    <RoutingControl
+                        start={routeStartPos}
+                        end={endPos}
+                        avoids={avoidPoints}
+                        beacons={beacons}
+                        dgtIncidents={filteredIncidents}
+                        onRoutesFound={setAvailableRoutes}
+                        selectedRouteIndex={selectedRouteIndex}
+                        onRouteSelected={(idx: number) => setSelectedRouteIndex(idx)}
+                        routePrefs={routePrefs}
+                    />
+                )}
 
                 {visibleIncidents.filter(inc =>
                     activeFilters.includes(getIncidentCategory(inc.cause))
@@ -489,32 +497,31 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
             {isNavigating && currentRoute && (
                 <div className="absolute top-0 left-0 w-full h-full pointer-events-none z-[3000]">
                     {/* Top Instruction Panel */}
-                    <div className="absolute top-28 left-4 right-4 pointer-events-auto animate-in slide-in-from-top-12 duration-500">
-                        <div className="glass-deep p-5 rounded-[2rem] border-2 border-green-500/30 shadow-2xl flex items-center gap-5 bg-[#0a200a]/60 backdrop-blur-3xl">
-                            <div className="p-4 bg-green-500 rounded-2xl shadow-[0_0_20px_rgba(34,197,94,0.4)] flex-shrink-0">
+                    <div className={`absolute ${isAndroidAuto ? 'top-10 left-6 right-6' : 'top-28 left-4 right-4'} pointer-events-auto animate-in slide-in-from-top-12 duration-500`}>
+                        <div className={`glass-deep ${isAndroidAuto ? 'p-8 rounded-[3rem]' : 'p-5 rounded-[2rem]'} border-2 border-green-500/30 shadow-2xl flex items-center gap-5 bg-[#0a200a]/60 backdrop-blur-3xl`}>
+                            <div className={`${isAndroidAuto ? 'p-6' : 'p-4'} bg-green-500 rounded-2xl shadow-[0_0_20px_rgba(34,197,94,0.4)] flex-shrink-0`}>
                                 {firstInstruction?.text.includes('izquierda') ? <ArrowUpLeft size={32} className="text-black" /> :
                                     firstInstruction?.text.includes('derecha') ? <ArrowUpRight size={32} className="text-black" /> :
                                         <ArrowUp size={32} className="text-black" />}
                             </div>
                             <div className="flex-1 overflow-hidden">
-                                <p className="text-[10px] font-black uppercase text-green-400 mb-0.5 tracking-widest">Próxima Maniobra</p>
-                                <h2 className="text-xl font-black text-white leading-tight line-clamp-2">{firstInstruction?.text || 'Siga la ruta'}</h2>
+                                <p className={`${isAndroidAuto ? 'text-sm' : 'text-[10px]'} font-black uppercase text-green-400 mb-0.5 tracking-widest`}>Próxima Maniobra</p>
+                                <h2 className={`${isAndroidAuto ? 'text-3xl' : 'text-xl'} font-black text-white leading-tight line-clamp-2`}>{firstInstruction?.text || 'Siga la ruta'}</h2>
                             </div>
                         </div>
                     </div>
 
                     {/* Bottom Stats Panel */}
                     <div className="absolute bottom-6 left-4 right-4 pointer-events-auto animate-in slide-in-from-bottom-12 duration-500">
-                        <div className="glass p-4 rounded-[2.5rem] border border-white/10 flex items-center justify-between shadow-3xl bg-black/80 backdrop-blur-xl">
-                            <div className="text-center pl-4 flex flex-col items-center">
-                                <p className="text-lg font-black text-green-400 leading-none">{new Date(Date.now() + currentRoute.summary.totalTime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
-                                <p className="text-[8px] font-bold text-gray-400 uppercase mt-1">Llegada</p>
+                        <div className={`glass ${isAndroidAuto ? 'p-8 rounded-[3rem]' : 'p-4 rounded-[2.5rem]'} border border-white/10 flex items-center justify-between shadow-3xl bg-black/80 backdrop-blur-xl`}>
+                            <div className={`text-center ${isAndroidAuto ? 'pl-8' : 'pl-4'} flex flex-col items-center`}>
+                                <p className={`${isAndroidAuto ? 'text-4xl' : 'text-lg'} font-black text-green-400 leading-none`}>{new Date(Date.now() + currentRoute.summary.totalTime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                                <p className={`${isAndroidAuto ? 'text-[12px]' : 'text-[8px]'} font-bold text-gray-400 uppercase mt-2`}>Llegada</p>
                             </div>
 
-                            <button onClick={() => setIsNavigating(false)} className="w-16 h-16 bg-red-600 rounded-full flex items-center justify-center shadow-2xl active:scale-90 transition-all border-4 border-black/50 mx-4">
-                                <X size={32} className="text-white" />
+                            <button onClick={() => setIsNavigating(false)} className={`${isAndroidAuto ? 'w-24 h-24' : 'w-16 h-16'} bg-red-600 rounded-full flex items-center justify-center shadow-2xl active:scale-90 transition-all border-4 border-black/50 mx-4`}>
+                                <X size={isAndroidAuto ? 48 : 32} className="text-white" />
                             </button>
-
                         </div>
                     </div>
                 </div>
@@ -573,9 +580,9 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
                     <div className="pointer-events-auto px-4 pb-4">
                         <button
                             onClick={() => setIsNavigating(true)}
-                            className="w-full py-4 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-black uppercase tracking-widest shadow-2xl flex items-center justify-center gap-2 text-lg"
+                            className={`w-full ${isAndroidAuto ? 'py-6 rounded-[2.5rem] text-2xl' : 'py-4 rounded-2xl text-lg'} bg-blue-600 hover:bg-blue-500 text-white font-black uppercase tracking-widest shadow-2xl flex items-center justify-center gap-2`}
                         >
-                            <NavIcon size={24} /> Iniciar Navegación
+                            <NavIcon size={isAndroidAuto ? 32 : 24} /> Iniciar Navegación
                         </button>
                     </div>
 
@@ -586,14 +593,14 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
             {!isNavigating && availableRoutes.length === 0 && !isSettingRadius && (
                 <div className="absolute bottom-6 left-4 right-4 z-[2000] flex flex-col gap-4 pointer-events-none md:hidden">
 
-                    {/* Filters Panel */}
+                    {/* Filters Panel - Available in both mobile and Android Auto */}
                     {showFilters && (
-                        <div className="glass p-4 rounded-3xl flex flex-col gap-2 border border-white/5 animate-in slide-in-from-bottom-10 fade-in duration-300 shadow-2xl pointer-events-auto mx-2 mb-2" style={{ background: theme === 'dark' ? 'rgba(10, 10, 10, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}>
+                        <div className={`glass ${isAndroidAuto ? 'p-8 rounded-[3rem] gap-4' : 'p-4 rounded-3xl gap-2'} flex flex-col border border-white/5 animate-in slide-in-from-bottom-10 fade-in duration-300 shadow-2xl pointer-events-auto mx-2 mb-2`} style={{ background: theme === 'dark' ? 'rgba(10, 10, 10, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}>
                             <div className="flex items-center justify-between mb-2 px-1">
-                                <p className="text-[10px] font-black uppercase tracking-widest text-blue-500">Capas de Incidencias</p>
-                                <button onClick={() => setShowFilters(false)} className="p-1 rounded-full hover:bg-white/10"><ArrowUp size={14} className="rotate-180 text-gray-400" /></button>
+                                <p className={`${isAndroidAuto ? 'text-[14px]' : 'text-[10px]'} font-black uppercase tracking-widest text-blue-500`}>Capas de Incidencias</p>
+                                <button onClick={() => setShowFilters(false)} className="p-1 rounded-full hover:bg-white/10"><ArrowUp size={isAndroidAuto ? 20 : 14} className="rotate-180 text-gray-400" /></button>
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
+                            <div className={`grid grid-cols-2 ${isAndroidAuto ? 'gap-4' : 'gap-2'}`}>
                                 {[
                                     { id: 'detenido', label: 'Balizas V16', icon: Smartphone, color: 'text-red-500', bg: 'bg-red-500/10' },
                                     { id: 'accident', label: 'Accidentes', icon: Car, color: 'text-orange-500', bg: 'bg-orange-500/10' },
@@ -603,11 +610,11 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
                                     <button
                                         key={filter.id}
                                         onClick={() => setActiveFilters(prev => prev.includes(filter.id) ? prev.filter(f => f !== filter.id) : [...prev, filter.id])}
-                                        className={`flex items-center gap-3 px-3 py-3 rounded-xl transition-all border ${activeFilters.includes(filter.id) ? `border-blue-500/30 ${filter.bg}` : 'border-transparent hover:bg-white/5 opacity-60 grayscale'}`}
+                                        className={`flex items-center gap-3 ${isAndroidAuto ? 'px-5 py-5' : 'px-3 py-3'} rounded-xl transition-all border ${activeFilters.includes(filter.id) ? `border-blue-500/30 ${filter.bg}` : 'border-transparent hover:bg-white/5 opacity-60 grayscale'}`}
                                     >
-                                        <filter.icon size={16} className={filter.color} />
-                                        <span className={`text-[11px] font-bold ${theme === 'dark' ? 'text-gray-200' : 'text-gray-800'}`}>{filter.label}</span>
-                                        {activeFilters.includes(filter.id) && <div className="ml-auto w-1.5 h-1.5 rounded-full bg-blue-500 shadow-[0_0_6px_#3b82f6]"></div>}
+                                        <filter.icon size={isAndroidAuto ? 24 : 16} className={filter.color} />
+                                        <span className={`${isAndroidAuto ? 'text-sm' : 'text-[11px]'} font-bold ${theme === 'dark' ? 'text-gray-200' : 'text-gray-800'}`}>{filter.label}</span>
+                                        {activeFilters.includes(filter.id) && <div className={`${isAndroidAuto ? 'w-3 h-3' : 'w-1.5 h-1.5'} ml-auto rounded-full bg-blue-500 shadow-[0_0_6px_#3b82f6]`}></div>}
                                     </button>
                                 ))}
                             </div>
@@ -616,17 +623,17 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
 
                     {/* Map Layers Selector */}
                     {showMapSelector && (
-                        <div className="glass p-4 rounded-3xl flex flex-col gap-2 border border-white/5 animate-in slide-in-from-bottom-10 fade-in duration-300 shadow-2xl pointer-events-auto mx-2 mb-2" style={{ background: theme === 'dark' ? 'rgba(10, 10, 10, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}>
+                        <div className={`glass ${isAndroidAuto ? 'p-8 rounded-[3rem] gap-4' : 'p-4 rounded-3xl gap-2'} flex flex-col border border-white/5 animate-in slide-in-from-bottom-10 fade-in duration-300 shadow-2xl pointer-events-auto mx-2 mb-2`} style={{ background: theme === 'dark' ? 'rgba(10, 10, 10, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}>
                             <div className="flex items-center justify-between mb-2 px-1">
-                                <p className="text-[10px] font-black uppercase tracking-widest text-blue-500">Tipo de Mapa</p>
-                                <button onClick={() => setShowMapSelector(false)} className="p-1 rounded-full hover:bg-white/10"><ArrowUp size={14} className="rotate-180 text-gray-400" /></button>
+                                <p className={`${isAndroidAuto ? 'text-[14px]' : 'text-[10px]'} font-black uppercase tracking-widest text-blue-500`}>Tipo de Mapa</p>
+                                <button onClick={() => setShowMapSelector(false)} className="p-1 rounded-full hover:bg-white/10"><ArrowUp size={isAndroidAuto ? 20 : 14} className="rotate-180 text-gray-400" /></button>
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
+                            <div className={`grid grid-cols-2 ${isAndroidAuto ? 'gap-4' : 'gap-2'}`}>
                                 {Object.keys(TILE_LAYERS).map(type => (
                                     <button
                                         key={type}
                                         onClick={() => { setMapType(type as any); setShowMapSelector(false); }}
-                                        className={`px-4 py-3 rounded-xl text-[10px] font-black uppercase tracking-wide transition-all border ${mapType === type ? 'bg-blue-500/20 text-blue-500 border-blue-500/30' : 'text-gray-400 border-transparent hover:bg-white/5 hover:text-gray-300'}`}
+                                        className={`${isAndroidAuto ? 'px-6 py-5 text-[14px]' : 'px-4 py-3 text-[10px]'} rounded-xl font-black uppercase tracking-wide transition-all border ${mapType === type ? 'bg-blue-500/20 text-blue-500 border-blue-500/30' : 'text-gray-400 border-transparent hover:bg-white/5 hover:text-gray-300'}`}
                                     >
                                         {type}
                                     </button>
@@ -635,13 +642,14 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
                         </div>
                     )}
 
-                    {/* The DOCK */}
-                    <div className="glass h-16 rounded-[2.5rem] px-2 flex items-center justify-between pointer-events-auto shadow-2xl border border-white/5 backdrop-blur-2xl" style={{ background: theme === 'dark' ? 'rgba(15, 15, 15, 0.75)' : 'rgba(255, 255, 255, 0.75)' }}>
+                    {/* The DOCK - Enhanced for Android Auto with better accessibility */}
+                    <div className={`glass ${isAndroidAuto ? 'h-24 rounded-[3rem]' : 'h-16 rounded-[2.5rem]'} px-4 flex items-center justify-between pointer-events-auto shadow-2xl border border-white/5 backdrop-blur-2xl`} style={{ background: theme === 'dark' ? 'rgba(15, 15, 15, 0.75)' : 'rgba(255, 255, 255, 0.75)' }}>
                         <button
                             onClick={() => { if (startPos && mapRef.current) mapRef.current.flyTo(startPos, 16, { animate: true, duration: 1.5 }); }}
-                            className={`w-12 h-12 rounded-full flex items-center justify-center transition-all ${startPos ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30' : 'bg-gray-500/10 text-gray-400'}`}
+                            className={`${isAndroidAuto ? 'w-16 h-16' : 'w-12 h-12'} rounded-full flex items-center justify-center transition-all ${startPos ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30' : 'bg-gray-500/10 text-gray-400'}`}
+                            title={isAndroidAuto ? "Centrar ubicación" : "Centrar ubicación"}
                         >
-                            <Compass size={22} className={startPos ? 'animate-pulse-slow' : ''} />
+                            <Compass size={isAndroidAuto ? 28 : 22} className={startPos ? 'animate-pulse-slow' : ''} />
                         </button>
 
                         <div className="w-[1px] h-8 bg-gray-500/20 mx-1"></div>
@@ -649,17 +657,34 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
                         <button
                             onClick={() => { setShowFilters(!showFilters); setShowMapSelector(false); }}
                             className={`flex-1 flex flex-col items-center justify-center gap-0.5 h-full rounded-2xl transition-all ${showFilters ? 'bg-white/5' : 'hover:bg-white/5'}`}
+                            title={isAndroidAuto ? "Filtrar incidencias" : "Filtrar incidencias"}
                         >
-                            <Filter size={20} className={activeFilters.length > 0 ? 'text-blue-500' : 'text-gray-400'} />
-                            <span className="text-[9px] font-bold uppercase text-gray-500 tracking-wide">Filtros</span>
+                            <Filter size={isAndroidAuto ? 28 : 20} className={activeFilters.length > 0 ? 'text-blue-500' : 'text-gray-400'} />
+                            {isAndroidAuto && activeFilters.length > 0 && (
+                                <span className="text-[8px] font-bold text-blue-500 bg-blue-500/20 px-1.5 py-0.5 rounded-full">
+                                    {activeFilters.length}
+                                </span>
+                            )}
+                            {!isAndroidAuto && <span className="text-[9px] font-bold uppercase text-gray-500 tracking-wide">Filtros</span>}
                         </button>
 
                         <button
                             onClick={() => { setShowMapSelector(!showMapSelector); setShowFilters(false); }}
                             className={`flex-1 flex flex-col items-center justify-center gap-0.5 h-full rounded-2xl transition-all ${showMapSelector ? 'bg-white/5' : 'hover:bg-white/5'}`}
+                            title={isAndroidAuto ? "Cambiar mapa" : "Cambiar mapa"}
                         >
-                            <Layers size={20} className={showMapSelector ? 'text-blue-500' : 'text-gray-400'} />
-                            <span className="text-[9px] font-bold uppercase text-gray-500 tracking-wide">Capas</span>
+                            <Layers size={isAndroidAuto ? 28 : 21} className={showMapSelector ? 'text-blue-500' : 'text-gray-400'} />
+                            {!isAndroidAuto && <span className="text-[9px] font-bold uppercase text-gray-500 tracking-wide">Capas</span>}
+                        </button>
+
+                        <div className="w-[1px] h-8 bg-gray-500/20 mx-1"></div>
+
+                        <button
+                            onClick={onOpenSettings}
+                            className={`${isAndroidAuto ? 'w-16 h-16' : 'w-12 h-12'} rounded-full flex items-center justify-center hover:bg-white/10 transition-all text-gray-400 hover:text-blue-500 hover:scale-110`}
+                            title={isAndroidAuto ? "Configuración de ruta" : "Configuración de ruta"}
+                        >
+                            <SlidersHorizontal size={isAndroidAuto ? 28 : 20} />
                         </button>
                     </div>
                 </div>
@@ -726,7 +751,10 @@ const Map = memo(({ beacons, dgtIncidents, destination, theme, radius, mapType, 
         prev.radius === next.radius &&
         prev.mapType === next.mapType &&
         prev.activeFilters === next.activeFilters &&
-        prev.isSettingRadius === next.isSettingRadius;
+        prev.isSettingRadius === next.isSettingRadius &&
+        prev.routePrefs === next.routePrefs &&
+        prev.onOpenSettings === next.onOpenSettings &&
+        prev.isAndroidAuto === next.isAndroidAuto;
 });
 
 export default Map;
