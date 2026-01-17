@@ -7,14 +7,14 @@ import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
 import L from 'leaflet';
 import 'leaflet-routing-machine';
 import 'leaflet.markercluster';
-import type { Beacon } from '../services/api';
+import type { Beacon } from '../../services/api';
 import {
     MapPin, Compass, Navigation as NavIcon, Smartphone, Layers, Filter, ArrowUp, ArrowUpRight, ArrowUpLeft, AlertTriangle, Shield,
     Construction, Car, X
 } from 'lucide-react';
-import { type DgtIncident } from '../services/dgtService';
-import { getBeaconIcon, getIncidentIcon, getUserIcon, getDestIcon, getUserNavigationIcon } from '../utils/iconCache';
-import { useVisibleMarkers } from '../hooks/useVisibleMarkers';
+import { type DgtIncident } from '../../services/dgtService';
+import { getBeaconIcon, getIncidentIcon, getUserIcon, getDestIcon, getUserNavigationIcon } from '../../utils/iconCache';
+import { useVisibleMarkers } from '../../hooks/useVisibleMarkers';
 
 // Fix for default marker icons in Leaflet + Vite
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
