@@ -1,7 +1,7 @@
 import { useState, type ReactNode, useMemo } from 'react';
 import Sidebar from '../components/layout/Sidebar';
 import Login from '../components/Login';
-import { Menu, ShieldCheck, Search, Activity, RefreshCw, Navigation as NavIcon } from 'lucide-react';
+import { Menu, ShieldCheck, Search, Activity, RefreshCw, Navigation as NavIcon, X } from 'lucide-react';
 import { usePreferences } from '../contexts/PreferencesContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppData } from '../contexts/AppDataContext';
@@ -19,9 +19,13 @@ const MainLayout = ({ children, onStartSetRadius }: MainLayoutProps) => {
     const { user, showLogin, setShowLogin, handleLogout } = useAuth();
     const { loading, lastUpdate, refreshData, beacons, dgtIncidents } = useAppData();
     const { isAndroidAuto } = useAndroidAuto();
-    const { search, setSearch, destSearch, setDestSearch, handleSearchDest } = useNavigation();
+    const {
+        search, setSearch,
+        destSearch, setDestSearch, handleSearchDest,
+        suggestions, showSuggestions, setShowSuggestions, handleSelectSuggestion,
+        destination, setDestination
+    } = useNavigation();
 
-    // Active count logic moved from App.tsx
     const activeCount = useMemo(() => {
         const activeBeacons = beacons.filter(b => b.active).length;
         const detainedVehicles = dgtIncidents.filter(inc => {
@@ -31,10 +35,31 @@ const MainLayout = ({ children, onStartSetRadius }: MainLayoutProps) => {
         return activeBeacons + detainedVehicles;
     }, [beacons, dgtIncidents]);
 
+    const SuggestionsUI = () => (
+        (showSuggestions && suggestions.length > 0) ? (
+            <div className={`absolute left-0 right-0 z-[5000] mt-2 glass rounded-2xl border border-white/10 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 pointer-events-auto`}
+                style={{ background: theme === 'dark' ? 'rgba(20, 20, 20, 0.94)' : 'rgba(255, 255, 255, 0.94)' }}>
+                {suggestions.map((s, i) => (
+                    <button
+                        key={i}
+                        onClick={() => handleSelectSuggestion(s)}
+                        className={`w-full text-left ${isAndroidAuto ? 'px-6 py-5' : 'px-4 py-3'} hover:bg-white/10 transition-colors border-b border-white/5 last:border-0 flex flex-col`}
+                    >
+                        <span className={`${isAndroidAuto ? 'text-lg' : 'text-sm'} font-bold`} style={{ color: theme === 'dark' ? '#fff' : '#000' }}>
+                            {s.properties.name}
+                        </span>
+                        <span className={`${isAndroidAuto ? 'text-sm' : 'text-[10px]'} opacity-50 truncate`}>
+                            {[s.properties.city, s.properties.state, s.properties.country].filter(Boolean).join(', ')}
+                        </span>
+                    </button>
+                ))}
+            </div>
+        ) : null
+    );
+
     return (
         <div className="relative w-full h-screen bg-black overflow-hidden flex flex-col md:flex-row font-outfit transition-colors duration-500" style={{ backgroundColor: 'var(--bg-primary)' }}>
 
-            {/* Sidebar */}
             <Sidebar
                 isOpen={showSidebar}
                 onClose={() => setShowSidebar(false)}
@@ -45,14 +70,15 @@ const MainLayout = ({ children, onStartSetRadius }: MainLayoutProps) => {
                 onLogout={async () => { await handleLogout(); setShowSidebar(false); }}
                 radius={radius}
                 onStartSetRadius={() => { onStartSetRadius(); setShowSidebar(false); }}
+                isAndroidAuto={isAndroidAuto}
             />
 
             {/* Hamburger Menu Button */}
             <button
                 onClick={() => setShowSidebar(true)}
-                className="fixed top-12 left-6 z-[2000] p-3 rounded-full border border-white/10 shadow-lg hover:scale-105 transition-all backdrop-blur-xl bg-black/20 text-white"
+                className={`fixed ${isAndroidAuto ? 'top-10 left-8 w-20 h-20 rounded-2xl' : 'top-12 left-6 p-3 rounded-full'} z-[3000] glass flex items-center justify-center border border-white/10 active:scale-90 transition-all shadow-2xl pointer-events-auto shadow-lg hover:scale-105 backdrop-blur-xl bg-black/20 text-white`}
             >
-                <Menu size={20} />
+                <Menu size={isAndroidAuto ? 32 : 20} />
             </button>
 
             {/* PC Sidebar - Hidden in Android Auto mode */}
@@ -70,7 +96,6 @@ const MainLayout = ({ children, onStartSetRadius }: MainLayoutProps) => {
                         </div>
                     </div>
 
-                    {/* Navigator Search */}
                     <div className="flex flex-col gap-3">
                         <div className="text-[10px] font-black uppercase tracking-widest text-blue-500 pl-1">Establecer Destino</div>
                         <form onSubmit={handleSearchDest} className="relative group">
@@ -79,13 +104,25 @@ const MainLayout = ({ children, onStartSetRadius }: MainLayoutProps) => {
                                 placeholder="¿A dónde quieres ir?"
                                 value={destSearch}
                                 onChange={(e) => setDestSearch(e.target.value)}
+                                onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
+                                onFocus={() => destSearch.length >= 3 && setShowSuggestions(true)}
                                 className="w-full bg-blue-500/5 border border-blue-500/20 group-hover:border-blue-500/40 focus:border-blue-500 rounded-2xl py-3.5 pl-4 pr-10 text-sm focus:outline-none focus:ring-4 focus:ring-blue-500/10 transition-all placeholder:text-blue-500/40"
                                 style={{ color: 'var(--text-primary)' }}
                             />
-                            <button type="submit" className="absolute right-4 top-1/2 -translate-y-1/2 text-blue-500">
+                            <button type="submit" className="absolute right-4 top-1/2 -translate-y-1/2 text-blue-500 hover:bg-blue-500/10 p-1 rounded-lg transition-all">
                                 <NavIcon size={18} />
                             </button>
+                            <SuggestionsUI />
                         </form>
+                        {destination && (
+                            <div className="flex items-center gap-2 p-2 bg-green-500/10 border border-green-500/20 rounded-lg">
+                                <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+                                <span className="text-[10px] text-green-400 font-medium">Destino establecido</span>
+                                <button onClick={() => setDestination(null)} className="ml-auto text-red-400 hover:text-red-300 transition-colors">
+                                    <X size={14} />
+                                </button>
+                            </div>
+                        )}
                     </div>
 
                     <div className="w-full h-px bg-white/10"></div>
@@ -104,7 +141,17 @@ const MainLayout = ({ children, onStartSetRadius }: MainLayoutProps) => {
                             <div className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500">
                                 <Search size={18} />
                             </div>
+                            {search && (
+                                <button onClick={() => setSearch('')} className="absolute right-10 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-400 transition-colors">
+                                    <X size={14} />
+                                </button>
+                            )}
                         </div>
+                        {search && (
+                            <div className="text-[9px] text-blue-400 font-medium px-2">
+                                {beacons.filter(b => b.imei.toLowerCase().includes(search.toLowerCase()) || b.road.toLowerCase().includes(search.toLowerCase()) || b.city.toLowerCase().includes(search.toLowerCase())).length} balizas encontradas
+                            </div>
+                        )}
                     </div>
 
                     <div className="flex flex-col gap-3">
@@ -143,27 +190,32 @@ const MainLayout = ({ children, onStartSetRadius }: MainLayoutProps) => {
             )}
 
             {/* Mobile Nav Search */}
-            <div className="absolute top-12 left-24 right-6 md:hidden pointer-events-auto z-[2000] flex gap-2">
-                <div className="relative flex-1">
-                    <form onSubmit={handleSearchDest}>
+            <div className={`absolute ${isAndroidAuto ? 'top-10 left-32 h-20' : 'top-12 left-24'} right-6 md:hidden pointer-events-auto z-[2000] flex gap-3`}>
+                <div className={`relative flex-1 ${isAndroidAuto ? 'h-full' : ''}`}>
+                    <form onSubmit={handleSearchDest} className={isAndroidAuto ? 'h-full' : ''}>
                         <input
                             type="text"
                             placeholder="¿A dónde quieres ir?"
                             value={destSearch}
                             onChange={(e) => setDestSearch(e.target.value)}
-                            className="w-full h-11 bg-black/20 border border-white/10 rounded-full pl-4 pr-10 text-sm shadow-xl focus:outline-none focus:bg-black/40 backdrop-blur-xl transition-all placeholder:text-white/50 text-white"
+                            onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
+                            onFocus={() => destSearch.length >= 3 && setShowSuggestions(true)}
+                            className={`w-full ${isAndroidAuto ? 'h-full text-lg pl-6 pr-12 rounded-[2rem]' : 'h-11 text-sm pl-4 pr-10 rounded-full'} bg-black/20 border border-white/10 shadow-xl focus:outline-none focus:bg-black/40 backdrop-blur-xl transition-all placeholder:text-white/50 text-white`}
                         />
-                        <button type="submit" className="absolute right-3 top-1/2 -translate-y-1/2 text-white/70">
-                            <NavIcon size={16} />
+                        <button type="submit" className={`absolute ${isAndroidAuto ? 'right-5' : 'right-3'} top-1/2 -translate-y-1/2 text-white/70`}>
+                            <NavIcon size={isAndroidAuto ? 24 : 16} />
                         </button>
+                        <div className="absolute top-full left-0 right-0">
+                            <SuggestionsUI />
+                        </div>
                     </form>
                 </div>
 
-                <div className="h-11 px-3 bg-black/20 border border-white/10 rounded-full flex items-center justify-center gap-2 backdrop-blur-xl shadow-xl">
-                    <div className={`w-2 h-2 rounded-full ${activeCount > 0 ? 'bg-red-500 animate-pulse' : 'bg-green-500'}`}></div>
-                    <span className="text-xs font-bold text-white tabular-nums">{activeCount}</span>
+                <div className={`${isAndroidAuto ? 'h-20 px-6 rounded-[2rem] gap-4' : 'h-11 px-3 rounded-full gap-2'} bg-black/20 border border-white/10 flex items-center justify-center backdrop-blur-xl shadow-xl`}>
+                    <div className={`${isAndroidAuto ? 'w-4 h-4' : 'w-2 h-2'} rounded-full ${activeCount > 0 ? 'bg-red-500 animate-pulse' : 'bg-green-500'}`}></div>
+                    <span className={`${isAndroidAuto ? 'text-xl' : 'text-xs'} font-bold text-white tabular-nums`}>{activeCount}</span>
                     <button onClick={refreshData} className="ml-1 text-white/70 active:rotate-180 transition-all">
-                        <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+                        <RefreshCw size={isAndroidAuto ? 22 : 14} className={loading ? 'animate-spin' : ''} />
                     </button>
                 </div>
             </div>
