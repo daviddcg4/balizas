@@ -2,6 +2,13 @@ import { createContext, useContext, useState, useEffect, type ReactNode, type Di
 
 type Theme = 'light' | 'dark';
 
+interface RoutePrefs {
+    tolls: boolean;
+    highways: boolean;
+    unpaved: boolean;
+    ferries: boolean;
+}
+
 interface PreferencesContextType {
     theme: Theme;
     toggleTheme: () => void;
@@ -11,45 +18,60 @@ interface PreferencesContextType {
     setMapType: Dispatch<SetStateAction<string>>;
     activeFilters: string[];
     setActiveFilters: Dispatch<SetStateAction<string[]>>;
+    routePrefs: RoutePrefs;
+    setRoutePrefs: Dispatch<SetStateAction<RoutePrefs>>;
+    showRouteSettings: boolean;
+    setShowRouteSettings: Dispatch<SetStateAction<boolean>>;
 }
 
 const PreferencesContext = createContext<PreferencesContextType | undefined>(undefined);
 
 export const PreferencesProvider = ({ children }: { children: ReactNode }) => {
-    const [theme, setTheme] = useState<Theme>('dark');
-    const [radius, setRadius] = useState(100);
-    const [mapType, setMapType] = useState<string>('dark');
-    const [activeFilters, setActiveFilters] = useState<string[]>(['detenido']);
+    const [theme, setTheme] = useState<Theme>(() => {
+        const saved = localStorage.getItem('theme');
+        return (saved === 'light' || saved === 'dark') ? saved : 'dark';
+    });
 
-    // Load Settings
+    const [radius, setRadius] = useState<number>(() => {
+        const saved = localStorage.getItem('radius');
+        return saved ? parseInt(saved) : 100;
+    });
+
+    const [mapType, setMapType] = useState<string>(() => {
+        const saved = localStorage.getItem('mapType');
+        return saved || 'dark';
+    });
+
+    const [activeFilters, setActiveFilters] = useState<string[]>(() => {
+        const saved = localStorage.getItem('activeFilters');
+        return saved ? JSON.parse(saved) : ['detenido', 'accident', 'construction', 'weather', 'other'];
+    });
+
+    const [routePrefs, setRoutePrefs] = useState<RoutePrefs>(() => {
+        const saved = localStorage.getItem('routePrefs');
+        if (saved) {
+            try { return JSON.parse(saved); } catch (e) { }
+        }
+        return { tolls: false, highways: false, unpaved: false, ferries: false };
+    });
+
+    const [showRouteSettings, setShowRouteSettings] = useState(false);
+
     useEffect(() => {
-        const savedTheme = localStorage.getItem('theme') as Theme;
-        const savedRadius = localStorage.getItem('radius');
-        const savedMapType = localStorage.getItem('mapType');
-        const savedFilters = localStorage.getItem('activeFilters');
-
-        if (savedTheme) setTheme(savedTheme);
-        if (savedRadius) setRadius(parseInt(savedRadius));
-        if (savedMapType) setMapType(savedMapType);
-        if (savedFilters) setActiveFilters(JSON.parse(savedFilters));
-    }, []);
-
-    // Save Settings & Apply Theme
-    useEffect(() => {
-        localStorage.setItem('theme', theme);
-        localStorage.setItem('radius', radius.toString());
-        localStorage.setItem('mapType', mapType);
-        localStorage.setItem('activeFilters', JSON.stringify(activeFilters));
-
         document.documentElement.setAttribute('data-theme', theme);
-    }, [theme, radius, mapType, activeFilters]);
+        localStorage.setItem('theme', theme);
+    }, [theme]);
+
+    useEffect(() => localStorage.setItem('radius', radius.toString()), [radius]);
+    useEffect(() => localStorage.setItem('mapType', mapType), [mapType]);
+    useEffect(() => localStorage.setItem('activeFilters', JSON.stringify(activeFilters)), [activeFilters]);
+    useEffect(() => localStorage.setItem('routePrefs', JSON.stringify(routePrefs)), [routePrefs]);
 
     const toggleTheme = () => {
         setTheme(prev => {
-            const newTheme = prev === 'light' ? 'dark' : 'light';
-            // Auto-switch map type only if it matches standard themes
-            setMapType(current => (current === 'light' || current === 'dark') ? newTheme : current);
-            return newTheme;
+            const next = prev === 'light' ? 'dark' : 'light';
+            setMapType(current => (current === 'light' || current === 'dark') ? next : current);
+            return next;
         });
     };
 
@@ -62,7 +84,11 @@ export const PreferencesProvider = ({ children }: { children: ReactNode }) => {
             mapType,
             setMapType,
             activeFilters,
-            setActiveFilters
+            setActiveFilters,
+            routePrefs,
+            setRoutePrefs,
+            showRouteSettings,
+            setShowRouteSettings
         }}>
             {children}
         </PreferencesContext.Provider>
