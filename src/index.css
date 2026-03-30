@@ -34,10 +34,66 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.marker-cluster-small {
-  background-color: rgba(59, 130, 246, 0.6) !important;
+.beacon {
+  border-radius: 9999px;
+  border: 2px solid #ffffff;
 }
-.marker-cluster-small div {
-  background-color: rgba(59, 130, 246, 0.8) !important;
+
+.beacon-active {
+  width: 12px;
+  height: 12px;
+  background-color: #ef4444;
+  box-shadow: 0 0 10px #ef4444;
+  animation: pulse 2s infinite;
+}
+
+.beacon-recent {
+  width: 10px;
+  height: 10px;
+  background-color: #3b82f6;
+}
+
+.leaflet-popup-content-wrapper {
+  background: rgba(15, 15, 15, 0.9) !important;
   color: white !important;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(8px);
+}
+
+.leaflet-popup-tip {
+  background: rgba(15, 15, 15, 0.9) !important;
+}
+
+@keyframes pulse {
+  0% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+  }
+  70% {
+    transform: scale(1);
+    box-shadow: 0 0 0 10px rgba(239, 68, 68, 0);
+  }
+  100% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+  }
+}
+
+@media (max-width: 1024px) and (orientation: landscape) {
+  .app-shell {
+    flex-direction: row;
+  }
+
+  .app-shell button {
+    min-height: 48px;
+    font-size: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .beacon-active,
+  .animate-spin,
+  .animate-pulse {
+    animation: none !important;
+  }
 }
