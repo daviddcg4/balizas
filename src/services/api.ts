@@ -9,46 +9,89 @@ export interface Beacon {
     timestamp: string;
 }
 
-export const fetchBeacons = async (): Promise<Beacon[]> => {
+interface RawBeacon {
+    id?: string;
+    lat?: number | string;
+    lon?: number | string;
+    road?: string;
+    pk?: string;
+    city?: string;
+    active?: boolean | string;
+    timestamp?: string;
+    date?: string;
+}
+
+interface BeaconsApiResponse {
+    balizas?: RawBeacon[];
+}
+
+const XOR_KEY = new TextEncoder().encode('utf-8');
+
+const decodePayload = (encodedData: string): BeaconsApiResponse => {
+    const binaryStr = atob(encodedData);
+    const bytes = new Uint8Array(binaryStr.length);
+
+    for (let i = 0; i < binaryStr.length; i++) {
+        bytes[i] = binaryStr.charCodeAt(i);
+    }
+
+    const decodedBytes = new Uint8Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) {
+        decodedBytes[i] = bytes[i] ^ XOR_KEY[i % XOR_KEY.length];
+    }
+
+    const jsonStr = new TextDecoder().decode(decodedBytes);
+    return JSON.parse(jsonStr) as BeaconsApiResponse;
+};
+
+const normalizeBeacon = (beacon: RawBeacon): Beacon | null => {
+    const lat = Number.parseFloat(String(beacon.lat ?? ''));
+    const lon = Number.parseFloat(String(beacon.lon ?? ''));
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+        return null;
+    }
+
+    const timestamp = beacon.timestamp ?? beacon.date ?? '';
+
+    return {
+        id: beacon.id ?? `${lat}-${lon}`,
+        lat,
+        lon,
+        road: beacon.road ?? 'N/A',
+        pk: beacon.pk ?? '',
+        city: beacon.city ?? '',
+        active: beacon.active === true || beacon.active === 'true',
+        timestamp,
+    };
+};
+
+export const fetchBeacons = async (timeoutMs = 8000): Promise<Beacon[]> => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
     try {
         const response = await fetch('/api/v16', {
-            cache: 'no-cache'
+            cache: 'no-cache',
+            signal: controller.signal,
         });
+
+        if (!response.ok) {
+            throw new Error(`Request failed with status ${response.status}`);
+        }
+
         const encodedData = await response.text();
+        const data = decodePayload(encodedData);
+        const rawBeacons = Array.isArray(data.balizas) ? data.balizas : [];
 
-        // 1. Base64 Decode
-        const binaryStr = atob(encodedData);
-        const bytes = new Uint8Array(binaryStr.length);
-        for (let i = 0; i < binaryStr.length; i++) {
-            bytes[i] = binaryStr.charCodeAt(i);
-        }
-
-        // 2. XOR with key "utf-8"
-        const key = "utf-8";
-        const keyBytes = new TextEncoder().encode(key);
-        const decodedBytes = new Uint8Array(bytes.length);
-        for (let i = 0; i < bytes.length; i++) {
-            decodedBytes[i] = bytes[i] ^ keyBytes[i % keyBytes.length];
-        }
-
-        // 3. UTF-8 Decode and Parse
-        const jsonStr = new TextDecoder().decode(decodedBytes);
-        const data = JSON.parse(jsonStr);
-
-        // Map to our interface (adjusting keys if they differ in the API)
-        // Based on research, the API returns { updatedAt: string, balizas: any[] }
-        return data.balizas.map((b: any) => ({
-            id: b.id || `${b.lat}-${b.lon}`,
-            lat: parseFloat(b.lat),
-            lon: parseFloat(b.lon),
-            road: b.road || 'N/A',
-            pk: b.pk || '',
-            city: b.city || '',
-            active: b.active === true || b.active === 'true',
-            timestamp: b.timestamp || b.date || ''
-        }));
+        return rawBeacons
+            .map(normalizeBeacon)
+            .filter((beacon): beacon is Beacon => beacon !== null)
+            .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
     } catch (error) {
         console.error('Error fetching beacons:', error);
         return [];
+    } finally {
+        clearTimeout(timeoutId);
     }
 };
